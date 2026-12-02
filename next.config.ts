@@ -7,10 +7,24 @@ const nextConfig: NextConfig = {
       bodySizeLimit: '4.5mb',
     },
   },
-  serverExternalPackages: ['pdfjs-dist'],
+  // The upload check's worker thread imports these unbundled (plain .mjs, started by path): kept external so the
+  // server trace ships them. | refer: app/(protected)/workspaces/lib/markdown/validate-in-worker.ts
+  serverExternalPackages: [
+    'micromark',
+    'micromark-extension-gfm',
+    'mdast-util-from-markdown',
+    'mdast-util-gfm',
+  ],
   outputFileTracingIncludes: {
-    // PDF.js loads its worker dynamically, including for server-side text extraction.
-    '/workspaces/*': ['./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs'],
+    // Route hosting the upload Server Action: its validation worker and the shared modules it loads by path.
+    '/workspaces/*': ['./app/(protected)/workspaces/lib/markdown/*.mjs'],
+  },
+  turbopack: {
+    resolveAlias: {
+      // The 'browser' build reads `document`, which the conversion Web Worker (refer: https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API) does not have: use the DOM-free build.
+      'decode-named-character-reference':
+        './node_modules/decode-named-character-reference/index.js',
+    },
   },
 };
 

@@ -172,43 +172,55 @@ export type Database = {
       }
       documents: {
         Row: {
+          chunk_estimate: number | null
           created_at: string
           error_message: string | null
           file_name: string
           file_size: number
           file_type: Database["public"]["Enums"]["documents_file_type"]
           id: string
+          index_runs: number
           page_count: number | null
+          resume_after: string | null
           status: Database["public"]["Enums"]["documents_status"]
           storage_path: string
+          token_estimate: number | null
           updated_at: string
           user_id: string
           workspace_id: string
         }
         Insert: {
+          chunk_estimate?: number | null
           created_at?: string
           error_message?: string | null
           file_name: string
           file_size: number
           file_type: Database["public"]["Enums"]["documents_file_type"]
           id?: string
+          index_runs?: number
           page_count?: number | null
+          resume_after?: string | null
           status: Database["public"]["Enums"]["documents_status"]
           storage_path: string
+          token_estimate?: number | null
           updated_at?: string
           user_id?: string
           workspace_id?: string
         }
         Update: {
+          chunk_estimate?: number | null
           created_at?: string
           error_message?: string | null
           file_name?: string
           file_size?: number
           file_type?: Database["public"]["Enums"]["documents_file_type"]
           id?: string
+          index_runs?: number
           page_count?: number | null
+          resume_after?: string | null
           status?: Database["public"]["Enums"]["documents_status"]
           storage_path?: string
+          token_estimate?: number | null
           updated_at?: string
           user_id?: string
           workspace_id?: string
@@ -303,7 +315,32 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      claim_document_indexing: {
+        Args: {
+          p_document_id: string
+          p_lease_seconds: number
+          p_max_runs: number
+        }
+        Returns: string
+      }
       has_role: { Args: { p_role: string }; Returns: boolean }
+      insert_document_within_budget: {
+        Args: {
+          p_chunk_estimate: number
+          p_file_name: string
+          p_file_size: number
+          p_file_type: Database["public"]["Enums"]["documents_file_type"]
+          p_id: string
+          p_page_count: number
+          p_storage_path: string
+          p_token_estimate: number
+          p_user_id: string
+          p_workspace_chunk_budget: number
+          p_workspace_id: string
+          p_workspace_token_budget: number
+        }
+        Returns: string
+      }
       match_document_chunks: {
         Args: {
           match_count?: number
@@ -313,10 +350,21 @@ export type Database = {
         }
         Returns: {
           content: string
+          document_id: string
           file_name: string
+          file_type: Database["public"]["Enums"]["documents_file_type"]
           id: string
+          page_end: number
           page_number: number
+          section: string
           similarity: number
+        }[]
+      }
+      workspace_ingest_usage: {
+        Args: { p_workspace_id: string }
+        Returns: {
+          used_chunks: number
+          used_tokens: number
         }[]
       }
     }
