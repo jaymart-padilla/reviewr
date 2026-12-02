@@ -1,55 +1,66 @@
+/**
+ * Server actions for saving, resuming indexing, and deleting workspace documents.
+ *
+ * - saveWorkspaceDocumentAction: authenticates the user and delegates Markdown validation,
+ *   ownership/budget checks, storage, document insertion, and processing scheduling.
+ * - scheduleProcessing: runs document indexing after the response is sent.
+ * - resumeDocumentProcessing: checks document ID and ownership, then schedules another attempt;
+ *   the indexing claim (RPC | claim_document_indexing) decides whether processing may start.
+ * - deleteWorkspaceDocumentAction: removes owned documents' Markdown objects, then database records.
+ *
+ * Save and delete actions refresh workspace data. Upload success does not mean indexing is complete.
+ */
+
 'use server';
 
-import z from 'zod';
 import { after } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/service-client';
 import { randomUUID } from 'crypto';
 import { DEFAULT_ERR_MESSAGE } from '@/lib/constants';
-import { formatBytes } from '@/app/(protected)/workspaces/lib/helpers';
-import {
-  ACCEPTED_DOCUMENT_TYPES,
-  WORKSPACE_DOCUMENTS_BUCKET,
-  MAX_TOTAL_UPLOAD_BYTES,
-  type DocumentType,
-} from '@/app/(protected)/workspaces/constants';
+import { WORKSPACE_DOCUMENTS_BUCKET } from '@/app/(protected)/workspaces/constants';
 import { paths } from '@/lib/paths';
 import { getRequiredUser } from '@/lib/auth/get-user';
-import { firstZodFlattenFieldErrors, getErrorMessage } from '@/lib/errors';
 import { processDocument } from '@/app/(protected)/workspaces/ai/lib/process-document';
+import {
+  ACTIVE_CHUNK_CONFIG,
+  ACTIVE_INGEST_BUDGET,
+} from '@/app/(protected)/workspaces/ai/model-limits';
+import { DOCUMENT_STORAGE } from '@/app/(protected)/workspaces/lib/document-storage';
+import {
+  getWorkspaceIngestUsage,
+  handleMarkdownUpload,
+  insertDocumentWithinBudget,
+} from '@/app/(protected)/workspaces/lib/upload-markdown';
 import type { BaseServerActionResponse } from '@/components/types';
 
-const MIME_TO_FILE_TYPE: Record<string, DocumentType> = Object.fromEntries(
-  ACCEPTED_DOCUMENT_TYPES.map((adt) => [adt.mime, adt.type] as const)
-);
-
-const workspaceDocumentSchema = z
-  .file()
-  .min(1, 'File is empty')
-  .max(MAX_TOTAL_UPLOAD_BYTES, 'File is too large')
-  .mime(
-    ACCEPTED_DOCUMENT_TYPES.map((adt) => adt.mime),
-    'Unsupported file type'
-  );
-
-const workspaceDocumentsFormSchema = z.object({
-  documents: z
-    .array(workspaceDocumentSchema)
-    .min(1, 'Add at least one document')
-    .refine((files) => files.reduce((sum, f) => sum + f.size, 0) <= MAX_TOTAL_UPLOAD_BYTES, {
-      message: `Combined size of all documents must not exceed ${formatBytes(MAX_TOTAL_UPLOAD_BYTES)}`,
-    }),
-});
-
-interface WorkspaceDocumentsFormState extends BaseServerActionResponse {
-  fieldErrors?: Partial<Record<keyof z.infer<typeof workspaceDocumentsFormSchema>, string>>;
+interface WorkspaceDocumentUploadResponse extends BaseServerActionResponse {
+  /** failure code (validation, file name, budget, ...): the upload dialog picks its hint by it */
+  code?: string;
+  /** the page is outdated (deploy skew): the upload dialog offers a reload */
+  reload?: boolean;
+  documentId?: string;
+  /** what the new document adds to the workspace's indexing usage */
+  tokenEstimate?: number;
+  chunkEstimate?: number | null;
 }
 
+// Runs after the response is sent — the user sees "upload successful" immediately, and chunking/embedding happens
+// in the background. processDocument never throws: every outcome is written to the documents row.
+// TODO: rather than running this through "after()", scale with job queue/worker | reason: after() depends on the server that this was requested to -- server stop/dies - process stop
+function scheduleProcessing(documentId: string) {
+  after(() => processDocument(documentId));
+}
+
+/**
+ * Stores ONE converted document: the page converts each file to markdown in the browser and sends the markdown
+ * with its original name, type and page count (handleMarkdownUpload re-validates everything before storing it).
+ */
 export async function saveWorkspaceDocumentAction(
   workspaceId: string | null,
-  prevState: WorkspaceDocumentsFormState,
   formData: FormData
-): Promise<WorkspaceDocumentsFormState> {
+): Promise<WorkspaceDocumentUploadResponse> {
   if (!workspaceId) {
     return {
       success: false,
@@ -57,75 +68,99 @@ export async function saveWorkspaceDocumentAction(
     };
   }
   const supabase = await createClient();
+  const user = await getRequiredUser();
+  // workspace_ingest_usage / insert_document_within_budget and the markdown objects are service-role only; the
+  // ownership check below (user client, explicit user_id filter) runs before any of them
+  const serviceClient = createServiceClient();
 
-  const raw = {
-    documents: formData.getAll('workspace-documents'),
-  };
+  const result = await handleMarkdownUpload(
+    { formData, workspaceId, userId: user.id },
+    {
+      // Confirm the workspace belongs to the signed-in user before uploading anything into it
+      isOwnedWorkspace: async (id, userId) => {
+        const { data: workspace, error } = await supabase
+          .from('workspaces')
+          .select('id')
+          .eq('id', id)
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (error) throw error;
+        return workspace !== null;
+      },
+      getWorkspaceUsage: (id) => getWorkspaceIngestUsage(serviceClient, id),
+      limits: { chunkConfig: ACTIVE_CHUNK_CONFIG, ingestBudget: ACTIVE_INGEST_BUDGET },
+      bucket: serviceClient.storage.from(WORKSPACE_DOCUMENTS_BUCKET),
+      insertDocument: (row, workspaceBudget) =>
+        insertDocumentWithinBudget(serviceClient, row, workspaceBudget),
+      newId: randomUUID,
+      scheduleProcessing,
+    }
+  );
 
-  const parsed = workspaceDocumentsFormSchema.safeParse(raw);
-
-  if (!parsed.success) {
+  if (!result.ok) {
+    // user-safe texts only: raw db/storage errors stay in the server log
     return {
       success: false,
-      error: 'Please fix the errors below.',
-      fieldErrors: firstZodFlattenFieldErrors(parsed.error),
+      error: result.message,
+      code: result.code,
+      reload: 'reload' in result && result.reload === true,
     };
   }
 
-  const { documents } = parsed.data;
+  revalidatePath('/workspaces', 'layout');
+  return {
+    success: true,
+    error: null,
+    documentId: result.documentId,
+    tokenEstimate: result.tokenEstimate,
+    chunkEstimate: result.chunkEstimate,
+  };
+}
 
-  try {
-    for (const document of documents) {
-      const documentId = randomUUID();
-      const ext = document.name.split('.').pop()?.toLowerCase() ?? '';
-      const path = `${workspaceId}/${documentId}${ext ? `.${ext}` : ''}`;
-
-      const { data: uploadData, error: uploadError } = await supabase.storage
-        .from(WORKSPACE_DOCUMENTS_BUCKET)
-        .upload(path, document, {
-          contentType: document.type,
-        });
-
-      if (uploadError) throw uploadError;
-
-      const { error: insertError } = await supabase.from('documents').insert({
-        id: documentId,
-        user_id: (await getRequiredUser()).id,
-        workspace_id: workspaceId,
-        file_name: document.name,
-        file_size: document.size,
-        file_type: MIME_TO_FILE_TYPE[document.type],
-        storage_path: uploadData.path,
-        status: 'processing',
-      });
-
-      if (insertError) throw insertError;
-
-      // kick off processing here (fire-and-forget to an edge function/route,
-      // or enqueue a job) — don't await heavy extraction/embedding inline
-
-      // Runs after the response is sent — the user sees "upload successful"
-      // immediately, and extraction/chunking/embedding happens in the background.
-      after(() =>
-        processDocument(documentId).catch((err) => {
-          console.error(`Processing failed for document ${documentId}:`, err);
-        })
-      );
-      // TODO: rather than running this through "after()", scale with job queue/worker | reason: after() depends on the server that this was requested to -- server stop/dies - process stop
-    }
-
-    revalidatePath('/workspaces', 'layout');
+/**
+ * Starts another indexing run of a converted document the document list found paused (status 'uploaded' whose
+ * resume_after has passed) or left 'processing' by a run that was killed. claim_document_indexing decides whether a
+ * run actually starts (one run at a time, at most INDEXING.MAX_RUNS per document).
+ */
+export async function resumeDocumentProcessing(
+  documentId: string
+): Promise<BaseServerActionResponse> {
+  if (typeof documentId !== 'string' || !DOCUMENT_STORAGE.UUID_PATTERN.test(documentId)) {
     return {
-      success: true,
-      error: null,
+      success: false,
+      error: 'Document not found.',
     };
-  } catch (error: unknown) {
+  }
+  const supabase = await createClient();
+  const user = await getRequiredUser();
+
+  // Scoping by user_id on top of RLS
+  const { data: document, error } = await supabase
+    .from('documents')
+    .select('id')
+    .eq('id', documentId)
+    .eq('user_id', user.id)
+    .maybeSingle();
+
+  if (error) {
     console.error(`${paths.workspaces.text} Action Error: ${error}`);
     return {
       success: false,
-      error: getErrorMessage(error, DEFAULT_ERR_MESSAGE),
+      error: DEFAULT_ERR_MESSAGE,
     };
   }
+  if (!document) {
+    return {
+      success: false,
+      error: 'Document not found.',
+    };
+  }
+
+  scheduleProcessing(document.id);
+  return {
+    success: true,
+    error: null,
+  };
 }
 
 export async function deleteWorkspaceDocumentAction(
@@ -153,12 +188,10 @@ export async function deleteWorkspaceDocumentAction(
 
     if (workspaceDocuments && workspaceDocuments.length > 0) {
       // delete in storage
-      const toBeDeletedWorkspaceDocuments = workspaceDocuments.map((wd) => {
-        return `${wd.workspace_id}/${wd.file_name}`;
-      });
+      const toBeDeletedWorkspaceDocuments = workspaceDocuments.map((wd) => wd.storage_path);
       const { error: storageDeleteError } = await supabase.storage
         .from(WORKSPACE_DOCUMENTS_BUCKET)
-        .remove(toBeDeletedWorkspaceDocuments); // delete file(s) under the workspace_documents(storage bucket) > workspace_id folder/file_name
+        .remove(toBeDeletedWorkspaceDocuments);
       if (storageDeleteError) throw storageDeleteError;
 
       // delete db record
@@ -179,7 +212,7 @@ export async function deleteWorkspaceDocumentAction(
     console.error(`${paths.workspaces.text} Action Error: ${error}`);
     return {
       success: false,
-      error: getErrorMessage(error, DEFAULT_ERR_MESSAGE),
+      error: DEFAULT_ERR_MESSAGE, // raw db/storage errors (table/policy names) stay in the server log
     };
   }
 }

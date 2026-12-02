@@ -89,6 +89,8 @@ Example:
 
 ## Constraints
 
-⚠ Each workspace has a limit of <strong>40 MB</strong> file uploads per workspace
+⚠ Each file can be up to <strong>50 MB</strong> (<strong>8 MB</strong> for TXT). Files are converted to text in your browser before upload; the converted text of one file can be up to <strong>4 MB</strong>
+
+⚠ Each workspace has an indexing budget of about <strong>306,000 tokens</strong> (<strong>375 sections</strong>), and one document can use up to about <strong>82,000 tokens</strong> (<strong>340 sections</strong>). The budget follows the free-tier limits of the AI models in use; delete documents to free it up
 
 ⚠ Currently supported file formats for workspace document uploads are: <strong>PDF, DOCX, PPTX, TXT</strong>
