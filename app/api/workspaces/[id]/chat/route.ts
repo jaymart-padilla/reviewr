@@ -1,30 +1,34 @@
 import z from 'zod';
+import { createClient } from '@/lib/supabase/server';
 import { createServiceClient } from '@/lib/supabase/service-client';
-import { embedChunks } from '@/app/(protected)/workspaces/ai/lib/embeddings';
+import { asPgVector, embedQuery } from '@/app/(protected)/workspaces/ai/lib/embeddings';
 import {
-  ai,
   AI_MODELS,
   RECENT_TURN_HISTORY_LIMIT,
   VECTOR_SIMILARITY_SEARCH_MATCH_LIMIT,
   VECTOR_SIMILARITY_SEARCH_MATCH_THRESHOLD,
 } from '@/app/(protected)/workspaces/ai/constants';
+import { ai } from '@/app/(protected)/workspaces/ai/lib/gemini-client';
 import { baseMessageFields, CHAT_MODE_VALUES } from '@/app/(protected)/workspaces/chat/constants';
+import {
+  buildSourcesPayload,
+  formatContextHeader,
+} from '@/app/(protected)/workspaces/chat/lib/format-sources';
 import { buildSystemPrompt } from '@/app/(protected)/workspaces/lib/build-system-prompt';
 import { buildReformulateQueryPrompt } from '@/app/(protected)/workspaces/lib/build-reformulate-query-prompt';
-import { README_LIMIT } from '@/app/(protected)/workspaces/constants';
 import type { DocumentChunkMatch } from '@/app/(protected)/workspaces/types';
 
 const chatRequestSchema = z.object({
   workspaceId: z.uuid(),
   userMessageId: z.uuid(),
   mode: z.enum(CHAT_MODE_VALUES),
-  is_readme_enabled: z.boolean(),
-  readme_content: z.string().trim().max(README_LIMIT).nullable(),
   ...baseMessageFields,
 });
 
 // vectorize user prompt/query > generate context > feed context to llm > stream response | save to db
-export async function POST(req: Request) {
+export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  // 1. Validate the request fields and confirm the workspace matches the URL.
+  const { id: routeWorkspaceId } = await params;
   const body = await req.json().catch(() => null);
   const parsed = chatRequestSchema.safeParse(body);
 
@@ -38,8 +42,59 @@ export async function POST(req: Request) {
     );
   }
 
-  const { workspaceId, sessionId, userMessageId, mode, content, is_readme_enabled, readme_content } =
-    parsed.data;
+  const { workspaceId, sessionId, userMessageId, mode, content } = parsed.data;
+
+  if (workspaceId !== routeWorkspaceId) {
+    return Response.json({ error: 'Workspace mismatch' }, { status: 400 });
+  }
+
+  // 2. Authenticate the user before accessing workspace or chat data.
+  // The service client below bypasses RLS, so ownership is verified first with the user's own session.
+  // The README is read from the db (not trusted from the request body).
+  const userClient = await createClient();
+  const {
+    data: { user },
+  } = await userClient.auth.getUser();
+  if (!user) {
+    return Response.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  // 3. Verify workspace/session ownership and load saved README instructions and chat mode.
+  const [{ data: workspace }, { data: session }] = await Promise.all([
+    userClient
+      .from('workspaces')
+      .select('is_readme_enabled, readme_content')
+      .eq('id', workspaceId)
+      .eq('user_id', user.id)
+      .maybeSingle(),
+    userClient
+      .from('chat_sessions')
+      .select('id, mode')
+      .eq('id', sessionId)
+      .eq('workspace_id', workspaceId)
+      .eq('user_id', user.id)
+      .maybeSingle(),
+  ]);
+  if (!workspace || !session) {
+    return Response.json({ error: 'Workspace or chat session not found' }, { status: 404 });
+  }
+
+  /**
+   * Reject outdated browser requests when their mode differs from the session's saved mode.
+   * Example scenario:
+   * → The same chat session is open in two tabs.
+   * → Tab A changes the session’s mode to quiz.
+   * → Tab B still holds the old mode, tutor, and sends a message.
+   * → The server detects the mismatch and rejects it.
+   */
+  if (session.mode !== mode) {
+    return Response.json(
+      { error: 'Chat mode changed. Reload the page and try again.' },
+      { status: 409 }
+    );
+  }
+
+  // 4. Load recent chat messages, excluding the current user message, in conversation order | use it when available, to produce a standalone search query.
   const supabase = createServiceClient();
 
   const { data: history } = await supabase
@@ -75,32 +130,37 @@ export async function POST(req: Request) {
     searchQuery = reformulation.text?.trim() || content;
   }
 
-  const [queryEmbedding] = await embedChunks([searchQuery]);
+  // 5. Convert the search query into an embedding for similarity search.
+  // queries and documents use their own task types (asymmetric retrieval): embedQuery embeds as
+  // RETRIEVAL_QUERY, clipped to the model's input limit
+  const queryEmbedding = await embedQuery(searchQuery);
 
+  // 6. Retrieve relevant document chunks from this workspace using vector similarity.
   // vector similarity search | ref: db functions > `match_document_chunks`
-  const { data: matches, error } = (await supabase.rpc('match_document_chunks', {
-    query_embedding: queryEmbedding,
+  const { data, error } = await supabase.rpc('match_document_chunks', {
+    query_embedding: asPgVector(queryEmbedding),
     match_workspace_id: workspaceId,
     match_count: VECTOR_SIMILARITY_SEARCH_MATCH_LIMIT,
     match_threshold: VECTOR_SIMILARITY_SEARCH_MATCH_THRESHOLD,
-  })) as unknown as {
-    data: DocumentChunkMatch[] | null;
-    error: unknown;
-  };
+  });
   if (error) throw error;
 
-  if (!matches) throw new Error('No matches returned');
+  if (!data) throw new Error('No matches returned');
 
-  // build context block with citations
-  const context = matches
-    .map((m) => `[Source: ${m.file_name}, page ${m.page_number}]\n${m.content}`)
-    .join('\n\n');
+  // generated rpc types can't express nullable columns: page_number, page_end and section are null
+  // for chunks without them (docx/txt pages, single-page chunks)
+  const matches: DocumentChunkMatch[] = data;
+
+  // 7. Label retrieved passages with their sources and build the mode-specific system prompt.
+  // build context block with citations (the location the system prompt asks the model to copy)
+  const context = matches.map((m) => `${formatContextHeader(m)}\n${m.content}`).join('\n\n');
 
   const systemPrompt = buildSystemPrompt(context, mode, {
-    isReadmeEnabled: is_readme_enabled,
-    content: readme_content,
+    isReadmeEnabled: workspace.is_readme_enabled,
+    content: workspace.readme_content,
   });
 
+  // 8. Prepare recent conversation turns and the original user message for the answering AI.
   const contents = [
     ...recentTurns.map((m) => ({
       role: m.role === 'assistant' ? 'model' : 'user',
@@ -109,6 +169,7 @@ export async function POST(req: Request) {
     { role: 'user', parts: [{ text: content }] },
   ];
 
+  // 9. Request a streamed answer using the document context and conversation.
   // stream from the LLM
   const stream = await ai.models.generateContentStream({
     model: AI_MODELS.contentGeneration,
@@ -116,42 +177,52 @@ export async function POST(req: Request) {
     config: { systemInstruction: systemPrompt },
   });
 
+  // 10. Prepare retrieved-source references for citation chips, response headers, and message storage.
+  // one entry per document + location (several chunks from the same place would otherwise repeat
+  // it), built before the stream starts (for citations); the same list is streamed (ASCII-only
+  // JSON, size-capped) and persisted, so live and reloaded citations match
+  const { sources, header: sourcesHeader } = buildSourcesPayload(matches);
+  const headers = {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'X-Sources': sourcesHeader,
+  };
+
+  // 11. Forward generated text to the browser while collecting the full answer | saves the full answer and sources before stream closes
   const encoder = new TextEncoder();
   let fullText = '';
 
   // prepare a ReadableStream (to be sent as HTTP response)
   const readable = new ReadableStream({
     async start(controller) {
-      for await (const chunk of stream) {
-        const text = chunk.text ?? '';
-        fullText += text;
-        controller.enqueue(encoder.encode(text));
+      try {
+        for await (const chunk of stream) {
+          const text = chunk.text ?? '';
+          if (!text) continue;
+          fullText += text;
+          controller.enqueue(encoder.encode(text));
+        }
+      } catch (streamError) {
+        console.error(`Chat stream failed (session ${sessionId}):`, streamError);
+        controller.error(streamError);
+        return;
+      }
+
+      // Await the message save before closing the stream; once the response ends, the platform may stop
+      // execution before a pending write finishes (and interrupt an unfinished database write), leaving the displayed reply unsaved (nothing like after()/waitUntil keeps it alive here)
+      if (fullText.trim()) {
+        const { error: insertError } = await supabase.from('chat_messages').insert({
+          session_id: sessionId,
+          role: 'assistant',
+          content: fullText,
+          sources,
+        });
+        if (insertError) {
+          console.error(`Failed to save assistant message (session ${sessionId}):`, insertError);
+        }
       }
       controller.close();
-
-      // persist assistant message once streaming is done
-      await supabase.from('chat_messages').insert({
-        session_id: sessionId,
-        role: 'assistant',
-        content: fullText,
-        sources: matches.map((m) => ({
-          file_name: m.file_name,
-          page_number: m.page_number,
-        })),
-      });
     },
   });
 
-  return new Response(readable, {
-    headers: {
-      'Content-Type': 'text/plain; charset=utf-8',
-      // for citations
-      'X-Sources': JSON.stringify(
-        matches.map((m) => ({
-          file_name: m.file_name,
-          page_number: m.page_number,
-        }))
-      ),
-    },
-  });
+  return new Response(readable, { headers });
 }

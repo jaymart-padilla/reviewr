@@ -6,10 +6,15 @@ export const workspaceModeSchemaTypes = {
   flashcard: 'flashcard',
 } as const;
 
+// "section" is asked for by the system prompt. Each part falls back on its own: one bad part keeps the source
 export const sourceRefSchema = z.object({
   file_name: z.string(),
-  page_number: z.number().nullable(),
+  page_number: z.number().int().positive().nullable().optional().catch(null),
+  section: z.string().nullable().optional().catch(null),
 });
+
+// A malformed citation must never drop the whole quiz item / flashcard — it falls back to no sources
+const optionalSourcesSchema = z.array(sourceRefSchema).optional().catch(undefined);
 
 export const quizQuestionSchema = z.object({
   type: z.literal(workspaceModeSchemaTypes.quiz),
@@ -17,7 +22,7 @@ export const quizQuestionSchema = z.object({
   question: z.string(),
   options: z.array(z.object({ label: z.string(), text: z.string() })).min(2),
   correctLabel: z.string(),
-  sources: z.array(sourceRefSchema).optional(),
+  sources: optionalSourcesSchema,
 });
 
 export const flashcardSchema = z.object({
@@ -25,7 +30,7 @@ export const flashcardSchema = z.object({
   number: z.number(),
   front: z.string(),
   back: z.string(),
-  sources: z.array(sourceRefSchema).optional(),
+  sources: optionalSourcesSchema,
 });
 
 export const structuredLineSchema = z.discriminatedUnion('type', [

@@ -1,4 +1,5 @@
 import { parseCompleteLines } from '@/app/(protected)/workspaces/chat/lib/parse-structured';
+import { parseSourcesHeader } from '@/app/(protected)/workspaces/chat/lib/format-sources';
 import {
   isStructuredMode,
   type StructuredLine,
@@ -6,21 +7,6 @@ import {
 import { paths } from '@/lib/paths';
 import type { Tables } from '@/database.types';
 import type { ChatMode, SourceRef } from '@/app/(protected)/workspaces/types';
-
-function formatSources(sources: SourceRef[] | null): string[] {
-  if (!sources?.length) return [];
-  const byFile = new Map<string, Set<number>>();
-  for (const s of sources) {
-    const pages = byFile.get(s.file_name) ?? new Set<number>();
-    if (s.page_number !== null) pages.add(s.page_number);
-    byFile.set(s.file_name, pages);
-  }
-  return Array.from(byFile.entries()).map(([fileName, pages]) => {
-    if (pages.size === 0) return fileName;
-    const sorted = Array.from(pages).sort((a, b) => a - b);
-    return `${fileName} — ${sorted.length === 1 ? 'Page' : 'Pages'} ${sorted.join(', ')}`;
-  });
-}
 
 async function streamAssistantReply({
   workspace,
@@ -39,8 +25,8 @@ async function streamAssistantReply({
   onToken: (chunk: string) => void;
   onItem?: (item: StructuredLine) => void;
 }): Promise<{ fullText: string; sources: SourceRef[] }> {
-  const { id: workspaceId, is_readme_enabled, readme_content } = workspace;
-  const res = await fetch(`/api/${paths.workspaces.url}/${workspaceId}/chat`, {
+  const { id: workspaceId } = workspace;
+  const res = await fetch(`/api${paths.workspaces.url}/${workspaceId}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -49,15 +35,13 @@ async function streamAssistantReply({
       userMessageId,
       mode,
       content: message,
-      is_readme_enabled,
-      readme_content,
     }),
   });
 
   if (!res.ok || !res.body) throw new Error('Failed to get a response');
 
-  const sourcesHeader = res.headers.get('X-Sources');
-  const sources: SourceRef[] = sourcesHeader ? JSON.parse(sourcesHeader) : [];
+  // if the source header cannot be read, display the answer without source chips (use empty sources list []) instead of failing the reply.
+  const sources = parseSourcesHeader(res.headers.get('X-Sources'));
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -84,4 +68,4 @@ async function streamAssistantReply({
   return { fullText, sources };
 }
 
-export { formatSources, streamAssistantReply };
+export { streamAssistantReply };
