@@ -1,11 +1,26 @@
+/**
+ * Server actions for creating, editing, deleting, and changing workspace README settings.
+ *
+ * - saveWorkspaceAction: validates form fields, then creates a workspace or updates an owned one.
+ * - deleteWorkspaceAction: removes owned workspaces' stored document files before deleting workspace records.
+ * - toggleReadmeEnabledWorkspaceAction: changes an owned workspace's README enabled flag.
+ *
+ * Successful changes refresh cached data. Database errors are logged and returned as generic messages.
+ */
+
 'use server';
 
 import z from 'zod';
-import { firstZodFlattenFieldErrors, getErrorMessage } from '@/lib/errors';
+import { firstZodFlattenFieldErrors } from '@/lib/errors';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
+import { getRequiredUser } from '@/lib/auth/get-user';
 import { DEFAULT_ERR_MESSAGE } from '@/lib/constants';
-import { DESCRIPTION_LIMIT, README_LIMIT } from '@/app/(protected)/workspaces/constants';
+import {
+  DESCRIPTION_LIMIT,
+  README_LIMIT,
+  WORKSPACE_DOCUMENTS_BUCKET,
+} from '@/app/(protected)/workspaces/constants';
 import { paths } from '@/lib/paths';
 import type { BaseServerActionResponse } from '@/components/types';
 
@@ -25,6 +40,7 @@ export async function saveWorkspaceAction(
   formData: FormData
 ): Promise<WorkspaceFormState> {
   const supabase = await createClient();
+  const user = await getRequiredUser();
 
   const raw = {
     title: formData.get('title'),
@@ -46,11 +62,21 @@ export async function saveWorkspaceAction(
   const payload = { title, description, readme_content: readmeContent };
 
   try {
-    const { error } = workspaceId
-      ? await supabase.from('workspaces').update(payload).eq('id', workspaceId)
-      : await supabase.from('workspaces').insert(payload);
+    if (workspaceId) {
+      const { data: updated, error } = await supabase
+        .from('workspaces')
+        .update(payload)
+        .eq('id', workspaceId)
+        .eq('user_id', user.id)
+        .select('id');
 
-    if (error) throw error;
+      if (error) throw error;
+      if (!updated?.length) return { success: false, error: 'Workspace not found.' };
+    } else {
+      const { error } = await supabase.from('workspaces').insert(payload);
+
+      if (error) throw error;
+    }
 
     revalidatePath('/');
     return { success: true, error: null };
@@ -58,7 +84,7 @@ export async function saveWorkspaceAction(
     console.error(`${paths.workspaces.text} Action Error: ${error}`);
     return {
       success: false,
-      error: getErrorMessage(error, DEFAULT_ERR_MESSAGE),
+      error: DEFAULT_ERR_MESSAGE,
     };
   }
 }
@@ -75,19 +101,41 @@ export async function deleteWorkspaceAction(
   }
 
   const supabase = await createClient();
+  const user = await getRequiredUser();
 
   try {
-    const { error } = await supabase.from('workspaces').delete().in('id', workspaceId);
+    const { data: documents, error: selectError } = await supabase
+      .from('documents')
+      .select('storage_path, workspaces!inner(user_id)')
+      .in('workspace_id', workspaceId)
+      .eq('workspaces.user_id', user.id);
+    if (selectError) throw selectError;
+
+    if (documents.length > 0) {
+      const { error: storageDeleteError } = await supabase.storage
+        .from(WORKSPACE_DOCUMENTS_BUCKET)
+        .remove(documents.map((d) => d.storage_path));
+      if (storageDeleteError) throw storageDeleteError;
+    }
+
+    const { data: deleted, error } = await supabase
+      .from('workspaces')
+      .delete()
+      .in('id', workspaceId)
+      .eq('user_id', user.id)
+      .select('id');
 
     if (error) throw error;
+    if (!deleted?.length) return { success: false, error: 'Workspace not found.' };
 
     revalidatePath('/');
     return { success: true, error: null };
   } catch (error: unknown) {
     console.error(`${paths.workspaces.text} Action Error: ${error}`);
+    console.error(`${paths.workspaces.text} Action Error:`, JSON.stringify(error, null, 2));
     return {
       success: false,
-      error: getErrorMessage(error, DEFAULT_ERR_MESSAGE),
+      error: DEFAULT_ERR_MESSAGE,
     };
   }
 }
@@ -116,16 +164,20 @@ export async function toggleReadmeEnabledWorkspaceAction(
   }
 
   const supabase = await createClient();
+  const user = await getRequiredUser();
 
   try {
-    const { error } = await supabase
+    const { data: updated, error } = await supabase
       .from('workspaces')
       .update({
         is_readme_enabled: parsed.data.isReadmeEnabled,
       })
-      .eq('id', workspaceId);
+      .eq('id', workspaceId)
+      .eq('user_id', user.id)
+      .select('id');
 
     if (error) throw error;
+    if (!updated?.length) return { success: false, error: 'Workspace not found.' };
 
     revalidatePath('/');
 
@@ -135,7 +187,7 @@ export async function toggleReadmeEnabledWorkspaceAction(
 
     return {
       success: false,
-      error: getErrorMessage(error, DEFAULT_ERR_MESSAGE),
+      error: DEFAULT_ERR_MESSAGE,
     };
   }
 }
