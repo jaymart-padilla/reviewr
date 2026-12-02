@@ -14,6 +14,9 @@ import { WorkspaceActions } from '@/components/workspace/workspace-actions';
 import { getRequiredUser } from '@/lib/auth/get-user';
 import { getWorkspaces } from '@/app/(protected)/workspaces/lib/get-workspaces';
 import { SIDEBAR_PROVIDER_WIDTH } from '@/components/sidebar/constants';
+import { getWorkspaceIngestUsage } from '@/app/(protected)/workspaces/lib/upload-markdown';
+import { createServiceClient } from '@/lib/supabase/service-client';
+import { paths } from '@/lib/paths';
 import type { Metadata } from 'next';
 
 interface WorkspacePageProps {
@@ -42,7 +45,13 @@ export default async function WorkspacePage({ params }: WorkspacePageProps) {
     getWorkspaces(user.id),
     getDocumentsByWorkspaceId(id),
   ]);
-  const usedBytes = documents.reduce((sum, d) => sum + d.file_size, 0);
+  // service role (the RPC is granted to it only): runs after getWorkspaceById() confirmed the workspace is the user's
+  const usage = await getWorkspaceIngestUsage(createServiceClient(), workspace.id).catch(
+    (error: unknown) => {
+      console.error(`${paths.workspaces.text} Page Error: ${error}`);
+      return null;
+    }
+  );
 
   return (
     <SidebarProvider
@@ -59,11 +68,11 @@ export default async function WorkspacePage({ params }: WorkspacePageProps) {
           }
           bodyContent={
             <>
-              <NewDocuments workspace={workspace} usedBytes={usedBytes} />
+              <NewDocuments workspace={workspace} usage={usage} />
               <DocumentList />
             </>
           }
-          footerContent={<StorageUsed usedBytes={usedBytes} />}
+          footerContent={<StorageUsed usage={usage} />}
         />
         <SidebarInsetContainer
           title={workspace.title}
@@ -79,7 +88,7 @@ export default async function WorkspacePage({ params }: WorkspacePageProps) {
           }
         >
           <section className="mx-auto h-full w-full px-6 xl:max-w-6xl">
-            <WorkspaceClient workspace={workspace} usedBytes={usedBytes} />
+            <WorkspaceClient workspace={workspace} usage={usage} />
           </section>
         </SidebarInsetContainer>
       </WorkspaceDocumentsProvider>

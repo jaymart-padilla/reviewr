@@ -11,11 +11,8 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty';
-import {
-  ACCEPTED_DOCUMENT_TYPES,
-  FORMAT_ICONS,
-  MAX_TOTAL_UPLOAD_BYTES,
-} from '@/app/(protected)/workspaces/constants';
+import { ACCEPTED_DOCUMENT_TYPES, FORMAT_ICONS } from '@/app/(protected)/workspaces/constants';
+import { maxSourceBytes } from '@/app/(protected)/workspaces/lib/convert-to-markdown/contract';
 
 export function EmptyState({ onUploadClick }: { onUploadClick: () => void }) {
   return (
@@ -57,7 +54,9 @@ export function EmptyState({ onUploadClick }: { onUploadClick: () => void }) {
           </Button>
         </EmptyContent>
         <p className="text-muted-foreground/70 text-xs">
-          Up to {formatBytes(MAX_TOTAL_UPLOAD_BYTES)} total per upload
+          {/* param provided can be anything other than txt (for file size ceiling other than txt) */}
+          Up to {formatBytes(maxSourceBytes('pdf'))} per file ({formatBytes(maxSourceBytes('txt'))}{' '}
+          for TXT), converted on your device
         </p>
       </Empty>
     </div>
