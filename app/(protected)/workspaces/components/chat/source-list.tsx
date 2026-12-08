@@ -1,14 +1,15 @@
 /**
  * Displays a collapsible Sources list with one citation per document, combining its page/slide ranges
- * or sections (e.g., Biology.pdf — Pages 2–3, 9). Each label stays on one line and is shortened to fit; hover shows the full citation,
- * while click/tap or Enter expands it in place. Only one citation expands at a time.
+ * or sections (e.g., Biology.pdf — Pages 2–3, 9). Each label stays on one line and is shortened to fit.
+ * Click/tap opens the document in the viewer at its first cited page/slide (sections open at the top);
+ * a citation of a deleted document is plain text.
  *
  * Example: Biology.pdf references pages 2, 3, and 9; Lecture.pptx references slides 6–8.
  * → Sources (2)
- *   Biology.pdf — Pages 2–3, 9
- *   Lecture.pptx — Slides 6–8
+ *   Biology.pdf — Pages 2–3, 9   (opens at page 2)
+ *   Lecture.pptx — Slides 6–8    (opens at slide 6)
  *
- * Shows nothing without sources. Citation buttons reveal text; they do not open documents.
+ * Shows nothing without sources.
  */
 
 'use client';
@@ -16,13 +17,18 @@
 import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { buildSourceChips } from '@/app/(protected)/workspaces/chat/lib/format-sources';
-import { cn } from '@/lib/utils';
+import { DocumentViewerDialog } from '@/app/(protected)/workspaces/components/workspace/document-viewer-dialog';
+import { useWorkspaceDocuments } from '@/lib/context/WorkspaceDocumentsProvider';
 import type { SourceRef } from '@/app/(protected)/workspaces/types';
+import type { Tables } from '@/database.types';
 
 export function SourceList({ sources }: { sources: SourceRef[] | null }) {
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const documents = useWorkspaceDocuments();
+  const [viewing, setViewing] = useState<{
+    doc: Tables<'documents'>;
+    page: number | null;
+  } | null>(null);
   const chips = buildSourceChips(sources);
   if (chips.length === 0) return null;
 
@@ -34,30 +40,32 @@ export function SourceList({ sources }: { sources: SourceRef[] | null }) {
       </CollapsibleTrigger>
       <CollapsibleContent className="text-muted-foreground mt-1 flex min-w-0 flex-col items-start gap-0.5 pl-4">
         {chips.map((chip) => {
-          const expanded = expandedKey === chip.key;
+          const doc = documents.find((d) => d.id === chip.key);
+          if (!doc) {
+            return (
+              <span key={chip.key} className="max-w-full min-w-0 truncate">
+                {chip.label}
+              </span>
+            );
+          }
           return (
-            <Tooltip key={chip.key}>
-              <TooltipTrigger
-                type="button"
-                aria-expanded={expanded}
-                aria-label={chip.title}
-                onClick={() => setExpandedKey(expanded ? null : chip.key)}
-                className={cn(
-                  'hover:text-foreground max-w-full min-w-0 cursor-default text-left transition-colors',
-                  expanded ? 'wrap-break-word whitespace-normal' : 'truncate'
-                )}
-              >
-                {expanded ? chip.title : chip.label}
-              </TooltipTrigger>
-              {!expanded && (
-                <TooltipContent side="top" align="start" className="max-w-sm wrap-break-word">
-                  {chip.title}
-                </TooltipContent>
-              )}
-            </Tooltip>
+            <button
+              key={chip.key}
+              type="button"
+              aria-label={`Open ${chip.title}`}
+              onClick={() => setViewing({ doc, page: chip.page })}
+              className="hover:text-foreground max-w-full min-w-0 truncate text-left transition-colors"
+            >
+              {chip.label}
+            </button>
           );
         })}
       </CollapsibleContent>
+      <DocumentViewerDialog
+        doc={viewing?.doc ?? null}
+        initialPage={viewing?.page ?? null}
+        onClose={() => setViewing(null)}
+      />
     </Collapsible>
   );
 }

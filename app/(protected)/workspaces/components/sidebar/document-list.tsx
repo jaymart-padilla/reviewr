@@ -31,7 +31,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { DocumentViewerDialog } from '@/app/(protected)/workspaces/components/sidebar/document-viewer-dialog';
+import { DocumentViewerDialog } from '@/app/(protected)/workspaces/components/workspace/document-viewer-dialog';
 import {
   deleteWorkspaceDocumentAction,
   resumeDocumentProcessing,

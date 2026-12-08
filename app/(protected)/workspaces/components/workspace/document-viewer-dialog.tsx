@@ -13,7 +13,7 @@ import {
   loadDocument,
   peekDocument,
 } from '@/app/(protected)/workspaces/lib/file-viewer/document-content';
-import { MarkdownDocumentView } from '@/app/(protected)/workspaces/components/sidebar/markdown-document-view';
+import { MarkdownDocumentView } from '@/app/(protected)/workspaces/components/workspace/markdown-document-view';
 import { formatBytes } from '@/app/(protected)/workspaces/lib/helpers';
 import { DEFAULT_ERR_MESSAGE } from '@/lib/constants';
 import type { LoadedWorkspaceDocument } from '@/app/(protected)/workspaces/constants';
@@ -24,7 +24,13 @@ type ViewerState =
   | { kind: 'error'; message: string }
   | LoadedWorkspaceDocument;
 
-function ViewerBody({ doc }: { doc: Tables<'documents'> }) {
+function ViewerBody({
+  doc,
+  initialPage,
+}: {
+  doc: Tables<'documents'>;
+  initialPage: number | null;
+}) {
   // Cached documents render immediately; only the first open shows the spinner.
   const [state, setState] = useState<ViewerState>(() => peekDocument(doc) ?? { kind: 'loading' });
 
@@ -68,15 +74,24 @@ function ViewerBody({ doc }: { doc: Tables<'documents'> }) {
       );
 
     case 'markdown':
-      return <MarkdownDocumentView markdown={state.markdown} fileType={state.fileType} />;
+      return (
+        <MarkdownDocumentView
+          markdown={state.markdown}
+          fileType={state.fileType}
+          initialPage={initialPage}
+        />
+      );
   }
 }
 
 export function DocumentViewerDialog({
   doc,
+  initialPage = null,
   onClose,
 }: {
   doc: Tables<'documents'> | null;
+  /** Page/slide to open at (a citation); null opens at the top. */
+  initialPage?: number | null;
   onClose: () => void;
 }) {
   return (
@@ -92,7 +107,7 @@ export function DocumentViewerDialog({
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1">
-            <ViewerBody key={doc.id} doc={doc} />
+            <ViewerBody key={doc.id} doc={doc} initialPage={initialPage} />
           </div>
         </DialogContent>
       )}

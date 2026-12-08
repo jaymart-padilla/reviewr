@@ -32,7 +32,8 @@ type SourceLike = {
   section?: string | null;
   file_type?: string | null;
 };
-export type SourceChip = { key: string; label: string; title: string };
+/** key = the document id; page = first cited page/slide (null for section citations). */
+export type SourceChip = { key: string; label: string; title: string; page: number | null };
 
 const SOURCE_LABELS = {
   /** Paged types: label words, singular / plural. */
@@ -235,7 +236,11 @@ export function buildSourceChips(sources: unknown): SourceChip[] {
       .filter(Boolean)
       .join(SOURCE_LABELS.SECTION_SEPARATOR);
     const title = locations ? `${fileName}${SOURCE_LABELS.FILE_SEPARATOR}${locations}` : fileName;
-    return { key, label: chipLabel(fileName, locations, title), title };
+    let page: number | null = null;
+    for (const range of ranges) {
+      if (page === null || range.start < page) page = range.start;
+    }
+    return { key, label: chipLabel(fileName, locations, title), title, page };
   });
 }
 
