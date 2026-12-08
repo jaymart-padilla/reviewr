@@ -7,15 +7,12 @@ import { Dialog } from '@/components/ui/dialog';
 import { useWorkspaceDocuments } from '@/lib/context/WorkspaceDocumentsProvider';
 import { WorkspaceChat } from '@/app/(protected)/workspaces/components/chat/workspace-chat';
 import type { Tables } from '@/database.types';
-import type { WorkspaceIngestUsage } from '@/app/(protected)/workspaces/ai/model-limits';
 
 interface WorkspaceClientProps {
   workspace: Tables<'workspaces'>;
-  /** null: the workspace_ingest_usage lookup failed */
-  usage: WorkspaceIngestUsage | null;
 }
 
-export function WorkspaceClient({ workspace, usage }: WorkspaceClientProps) {
+export function WorkspaceClient({ workspace }: WorkspaceClientProps) {
   const documents = useWorkspaceDocuments();
   const [uploadOpen, setUploadOpen] = useState(false);
   const hasReadyDocuments = documents.some((d) => d.status === 'ready');
@@ -41,11 +38,7 @@ export function WorkspaceClient({ workspace, usage }: WorkspaceClientProps) {
 
       <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
         {uploadOpen && (
-          <UploadDialog
-            workspace={workspace}
-            usage={usage}
-            onSuccess={() => setUploadOpen(false)}
-          />
+          <UploadDialog workspace={workspace} onSuccess={() => setUploadOpen(false)} />
         )}
       </Dialog>
     </div>

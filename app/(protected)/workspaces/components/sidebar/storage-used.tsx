@@ -11,14 +11,19 @@
  *
  * - budgetUsedPercent: calculates the higher token/chunk usage percentage.
  * - formatCount: adds readable number separators.
- * - BudgetMeter / StorageUsed: display the meter or “Indexing budget unavailable” when usage is missing.
+ * - BudgetMeter / StorageUsed: display the meter; StorageUsed sums the live documents list, so it follows uploads,
+ *   finished indexing (estimates rewritten), failures and deletions without a reload.
  */
+
+'use client';
 
 import { Progress } from '@/components/ui/progress';
 import {
   ACTIVE_INGEST_BUDGET,
+  sumIngestUsage,
   type WorkspaceIngestUsage,
 } from '@/app/(protected)/workspaces/ai/model-limits';
+import { useWorkspaceDocuments } from '@/lib/context/WorkspaceDocumentsProvider';
 import { cn } from '@/lib/utils';
 
 const BUDGET_METER = Object.freeze({
@@ -75,15 +80,11 @@ export function BudgetMeter({ usage }: { usage: WorkspaceIngestUsage }) {
   );
 }
 
-/** usage = null: the db's rpc > workspace_ingest_usage lookup failed (logged by the page). */
-export function StorageUsed({ usage }: { usage: WorkspaceIngestUsage | null }) {
+export function StorageUsed() {
+  const documents = useWorkspaceDocuments();
   return (
     <div className="px-5 py-3 group-data-[collapsible=icon]:hidden">
-      {usage ? (
-        <BudgetMeter usage={usage} />
-      ) : (
-        <p className="text-muted-foreground text-xs">Indexing budget unavailable</p>
-      )}
+      <BudgetMeter usage={sumIngestUsage(documents)} />
     </div>
   );
 }

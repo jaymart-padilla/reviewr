@@ -28,10 +28,12 @@ import { ACCEPTED_DOCUMENT_TYPES } from '@/app/(protected)/workspaces/constants'
 import {
   ACTIVE_CHUNK_CONFIG,
   ACTIVE_INGEST_BUDGET,
+  sumIngestUsage,
   uploadBudgetFor,
   type UploadBudget,
   type WorkspaceIngestUsage,
 } from '@/app/(protected)/workspaces/ai/model-limits';
+import { useWorkspaceDocuments } from '@/lib/context/WorkspaceDocumentsProvider';
 import { convertInWorker } from '@/app/(protected)/workspaces/lib/convert-to-markdown/convert-in-worker';
 import {
   CONVERSION_ERROR_CODES,
@@ -53,9 +55,6 @@ import { cn } from '@/lib/utils';
 import type { Tables } from '@/database.types';
 
 const ACCEPT_ATTR = ACCEPTED_DOCUMENT_TYPES.flatMap((t) => t.extensions).join(',');
-
-/** The budget when the workspace's usage could not be read: the server re-checks the real one. */
-const UNKNOWN_USAGE: WorkspaceIngestUsage = Object.freeze({ usedTokens: 0, usedChunks: 0 });
 
 const UPLOAD_MESSAGES = Object.freeze({
   UNSUPPORTED_TYPE: `Unsupported file type. Upload ${ACCEPTED_DOCUMENT_TYPES.map((t) => t.label).join(', ')} files.`,
@@ -104,8 +103,6 @@ type UploadGuards = typeof import('@/app/(protected)/workspaces/lib/markdown/upl
 
 interface UploadDialogProps {
   workspace: Tables<'workspaces'>;
-  /** null: the workspace_ingest_usage lookup failed */
-  usage: WorkspaceIngestUsage | null;
   onSuccess?: () => void;
 }
 
@@ -182,7 +179,8 @@ function progressText(item: UploadItem): string {
   return `${label} (${done} of ${total})`;
 }
 
-export function UploadDialog({ workspace, usage, onSuccess }: UploadDialogProps) {
+export function UploadDialog({ workspace, onSuccess }: UploadDialogProps) {
+  const usage = sumIngestUsage(useWorkspaceDocuments());
   const [items, setItems] = useState<UploadItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
@@ -315,8 +313,9 @@ export function UploadDialog({ workspace, usage, onSuccess }: UploadDialogProps)
       return;
     }
 
-    // 4. Start with known usage, or a provisional zero fallback that the server independently rechecks | the dialog's usage prop is refreshed only after the server re-renders: count this batch's documents here
-    let currentUsage = usage ?? UNKNOWN_USAGE;
+    // 4. Start from the live usage and count this batch's documents here (their rows may arrive later); the server
+    //    re-checks the real budget on every upload
+    let currentUsage = usage;
     let uploaded = 0;
     // 5. Convert and upload files one at a time, updating usage after each success.
     for (const item of queue) {
@@ -477,7 +476,7 @@ export function UploadDialog({ workspace, usage, onSuccess }: UploadDialogProps)
         </div>
       )}
 
-      {usage && <BudgetMeter usage={usage} />}
+      <BudgetMeter usage={usage} />
 
       <DialogFooter>
         <DialogClose

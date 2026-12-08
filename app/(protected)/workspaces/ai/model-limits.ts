@@ -15,6 +15,7 @@ import {
   VECTOR_SIMILARITY_SEARCH_MATCH_LIMIT,
 } from '@/app/(protected)/workspaces/ai/constants';
 import { TOKEN_ESTIMATE_CALIBRATION } from '@/app/(protected)/workspaces/lib/markdown/token-estimate.mjs';
+import type { Tables } from '@/database.types';
 
 // How the embedding title (file name + heading path) reaches the model
 // config = dedicated model title field | prefix = prepend it to the chunk text | none = omit it
@@ -297,6 +298,20 @@ export function deriveIngestBudget({
 export interface WorkspaceIngestUsage {
   usedTokens: number;
   usedChunks: number;
+}
+
+/** The workspace_ingest_usage sum, from the live documents rows: estimates of the non-failed documents. */
+export function sumIngestUsage(
+  documents: Pick<Tables<'documents'>, 'status' | 'token_estimate' | 'chunk_estimate'>[]
+): WorkspaceIngestUsage {
+  let usedTokens = 0;
+  let usedChunks = 0;
+  for (const d of documents) {
+    if (d.status === 'failed') continue;
+    usedTokens += d.token_estimate ?? 0;
+    usedChunks += d.chunk_estimate ?? 0;
+  }
+  return { usedTokens, usedChunks };
 }
 
 /** validateMarkdown's budget meta; also the converters' budget options. */

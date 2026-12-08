@@ -6,7 +6,6 @@ import { Dialog, DialogTrigger } from '@/components/ui/dialog';
 import { Plus } from 'lucide-react';
 import { UploadDialog } from '@/app/(protected)/workspaces/components/workspace/upload-dialog';
 import type { Tables } from '@/database.types';
-import type { WorkspaceIngestUsage } from '@/app/(protected)/workspaces/ai/model-limits';
 import { useWorkspaceDocuments } from '@/lib/context/WorkspaceDocumentsProvider';
 import {
   SidebarGroup,
@@ -17,11 +16,9 @@ import {
 
 interface NewDocumentsProps {
   workspace: Tables<'workspaces'>;
-  /** null: the rpc workspace_ingest_usage lookup failed */
-  usage: WorkspaceIngestUsage | null;
 }
 
-export function NewDocuments({ workspace, usage }: NewDocumentsProps) {
+export function NewDocuments({ workspace }: NewDocumentsProps) {
   const documents = useWorkspaceDocuments();
   const [open, setOpen] = useState(false);
 
@@ -53,13 +50,7 @@ export function NewDocuments({ workspace, usage }: NewDocumentsProps) {
                   />
                 }
               />
-              {open && (
-                <UploadDialog
-                  workspace={workspace}
-                  usage={usage}
-                  onSuccess={() => setOpen(false)}
-                />
-              )}
+              {open && <UploadDialog workspace={workspace} onSuccess={() => setOpen(false)} />}
             </Dialog>
           </div>
         </SidebarMenuItem>
