@@ -140,6 +140,9 @@ export function DocumentList() {
     return () => clearInterval(interval);
   }, []);
 
+  // Kept on purpose, although the indexing cron (app/api/indexing/route.ts) also resumes these documents: the cron
+  // can't reach a local dev server, so without this, documents queued behind another run would never start locally.
+  // While the page is open it also resumes sooner than the next cron minute; claim_document_indexing prevents double runs.
   useEffect(() => {
     if (now === null) return;
     let latestUpdate = '';

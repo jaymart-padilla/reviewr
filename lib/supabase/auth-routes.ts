@@ -1,6 +1,11 @@
 import { paths } from '@/lib/paths';
 
-export const PUBLIC_ROUTES: string[] = [paths.home.url, '/auth/confirm', paths.auth.error.url];
+export const PUBLIC_ROUTES: string[] = [
+  paths.home.url,
+  '/auth/confirm',
+  paths.auth.error.url,
+  '/api/indexing', // authenticates with its own secret (INDEXING_CRON_SECRET), not a user session
+];
 export const GUEST_ROUTES = [
   paths.auth.login.url,
   paths.auth.signup.url,
