@@ -5,6 +5,7 @@ const AI_MODELS = {
   // queryReformulation: 'gemini-3.5-flash',
   // contentGeneration: 'gemini-3.1-flash-lite',
   queryReformulation: 'gemini-3.1-flash-lite',
+  // contentGeneration and queryReformulation are each other's fallback | refer: chat route > withModelFallback
 } as const;
 
 const VECTOR_SIMILARITY_SEARCH_MATCH_LIMIT = 5;

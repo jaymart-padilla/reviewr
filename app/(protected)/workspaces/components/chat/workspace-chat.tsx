@@ -232,14 +232,16 @@ export function WorkspaceChat({ workspace }: { workspace: Tables<'workspaces'> }
           },
         ],
       }));
-    } catch {
+    } catch (error: unknown) {
+      // shown in the failed bubble (streamAssistantReply throws the server's message or a plain one)
+      const reason = error instanceof Error ? error.message : undefined;
       updateMode(mode, (state) =>
         retryAssistantId
           ? // if not first time failing, just reset back its status to 'failed'
             {
               ...state,
               messages: state.messages.map((m) =>
-                m.id === retryAssistantId ? { ...m, _status: 'failed' as const } : m
+                m.id === retryAssistantId ? { ...m, _status: 'failed' as const, _error: reason } : m
               ),
             }
           : {
@@ -254,6 +256,7 @@ export function WorkspaceChat({ workspace }: { workspace: Tables<'workspaces'> }
                   sources: null,
                   created_at: new Date().toISOString(),
                   _status: 'failed',
+                  _error: reason,
                   _retryContent: content,
                   _retryUserMessageId: userMessageId,
                 },

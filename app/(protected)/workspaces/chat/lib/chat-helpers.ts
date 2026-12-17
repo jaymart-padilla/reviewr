@@ -8,6 +8,12 @@ import { paths } from '@/lib/paths';
 import type { Tables } from '@/database.types';
 import type { ChatMode, SourceRef } from '@/app/(protected)/workspaces/types';
 
+/** Shown in the failed reply bubble when the server sent no message, or the stream broke mid-answer. */
+const REPLY_ERRORS = Object.freeze({
+  FAILED: 'Could not get a response.',
+  INTERRUPTED: 'The answer was cut off. Retry.',
+});
+
 async function streamAssistantReply({
   workspace,
   sessionId,
@@ -38,7 +44,11 @@ async function streamAssistantReply({
     }),
   });
 
-  if (!res.ok || !res.body) throw new Error('Failed to get a response');
+  if (!res.ok || !res.body) {
+    const body: unknown = await res.json().catch(() => null);
+    const message = (body as { error?: unknown } | null)?.error;
+    throw new Error(typeof message === 'string' ? message : REPLY_ERRORS.FAILED);
+  }
 
   // if the source header cannot be read, display the answer without source chips (use empty sources list []) instead of failing the reply.
   const sources = parseSourcesHeader(res.headers.get('X-Sources'));
@@ -50,7 +60,10 @@ async function streamAssistantReply({
   const structured = isStructuredMode(mode);
 
   while (true) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch(() => {
+      // the connection dropped mid-answer: a plain message instead of the browser's raw error
+      throw new Error(REPLY_ERRORS.INTERRUPTED);
+    });
     if (done) break;
     const chunk = decoder.decode(value, { stream: true });
     fullText += chunk;

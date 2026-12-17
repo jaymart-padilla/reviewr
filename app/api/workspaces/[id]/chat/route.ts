@@ -1,7 +1,13 @@
 import z from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { createServiceClient } from '@/lib/supabase/service-client';
-import { asPgVector, embedQuery } from '@/app/(protected)/workspaces/ai/lib/embeddings';
+import {
+  asPgVector,
+  embedQuery,
+  httpStatusOf,
+  isDailyRateLimit,
+  isRetryableEmbeddingError,
+} from '@/app/(protected)/workspaces/ai/lib/embeddings';
 import {
   AI_MODELS,
   RECENT_TURN_HISTORY_LIMIT,
@@ -24,6 +30,50 @@ const chatRequestSchema = z.object({
   mode: z.enum(CHAT_MODE_VALUES),
   ...baseMessageFields,
 });
+
+/** User-facing messages for failed Gemini calls (raw API errors stay in the server log). */
+const CHAT_ERRORS = Object.freeze({
+  DAILY_LIMIT:
+    'The AI has reached its daily limit. It resets at midnight Pacific Time, try again after that.',
+  RATE_LIMIT: 'Too many requests right now. Wait a minute, then retry.',
+  BUSY: 'The AI service is busy right now. Retry in a moment.',
+  FAILED: 'Something went wrong while answering. Retry in a moment.',
+});
+
+/** A Gemini model that no longer exists (retired): another model can still answer. */
+const MODEL_NOT_FOUND_STATUS = 404;
+const RATE_LIMITED_STATUS = 429;
+
+/** request() with `model`, then once with `fallback` when another model could succeed. */
+async function withModelFallback<T>(
+  model: string,
+  fallback: string,
+  request: (model: string) => Promise<T>
+): Promise<T> {
+  try {
+    return await request(model);
+  } catch (error: unknown) {
+    const canFallBack =
+      isRetryableEmbeddingError(error) || httpStatusOf(error) === MODEL_NOT_FOUND_STATUS;
+    if (!canFallBack) throw error;
+    console.warn(`${model} failed, retrying with ${fallback}:`, error);
+    return request(fallback);
+  }
+}
+
+/** A failed embedding/generation call as a JSON error the chat bubble shows. */
+function chatErrorResponse(error: unknown): Response {
+  if (isDailyRateLimit(error)) {
+    return Response.json({ error: CHAT_ERRORS.DAILY_LIMIT }, { status: RATE_LIMITED_STATUS });
+  }
+  if (httpStatusOf(error) === RATE_LIMITED_STATUS) {
+    return Response.json({ error: CHAT_ERRORS.RATE_LIMIT }, { status: RATE_LIMITED_STATUS });
+  }
+  if (isRetryableEmbeddingError(error)) {
+    return Response.json({ error: CHAT_ERRORS.BUSY }, { status: 503 });
+  }
+  return Response.json({ error: CHAT_ERRORS.FAILED }, { status: 500 });
+}
 
 // vectorize user prompt/query > generate context > feed context to llm > stream response | save to db
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -114,26 +164,44 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
       .join('\n');
 
-    const reformulation = await ai.models.generateContent({
-      model: AI_MODELS.queryReformulation,
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: content }],
-        },
-      ],
-      config: {
-        systemInstruction: buildReformulateQueryPrompt(historyText),
-      },
-    });
-
-    searchQuery = reformulation.text?.trim() || content;
+    try {
+      const reformulation = await withModelFallback(
+        AI_MODELS.queryReformulation,
+        AI_MODELS.contentGeneration,
+        (model) =>
+          ai.models.generateContent({
+            model,
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: content }],
+              },
+            ],
+            config: {
+              systemInstruction: buildReformulateQueryPrompt(historyText),
+            },
+          })
+      );
+      searchQuery = reformulation.text?.trim() || content;
+    } catch (error: unknown) {
+      // the original message still searches the documents, only without the history's context
+      console.error(
+        `Query reformulation failed (session ${sessionId}), searching with the original message:`,
+        error
+      );
+    }
   }
 
   // 5. Convert the search query into an embedding for similarity search.
   // queries and documents use their own task types (asymmetric retrieval): embedQuery embeds as
   // RETRIEVAL_QUERY, clipped to the model's input limit
-  const queryEmbedding = await embedQuery(searchQuery);
+  let queryEmbedding: number[];
+  try {
+    queryEmbedding = await embedQuery(searchQuery);
+  } catch (error: unknown) {
+    console.error(`Query embedding failed (session ${sessionId}):`, error);
+    return chatErrorResponse(error);
+  }
 
   // 6. Retrieve relevant document chunks from this workspace using vector similarity.
   // vector similarity search | ref: db functions > `match_document_chunks`
@@ -170,12 +238,23 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   ];
 
   // 9. Request a streamed answer using the document context and conversation.
-  // stream from the LLM
-  const stream = await ai.models.generateContentStream({
-    model: AI_MODELS.contentGeneration,
-    contents,
-    config: { systemInstruction: systemPrompt },
-  });
+  // stream from the LLM | HTTP errors (429, 503, ...) are thrown here, before any text, so the fallback can still switch models
+  let stream: Awaited<ReturnType<typeof ai.models.generateContentStream>>;
+  try {
+    stream = await withModelFallback(
+      AI_MODELS.contentGeneration,
+      AI_MODELS.queryReformulation,
+      (model) =>
+        ai.models.generateContentStream({
+          model,
+          contents,
+          config: { systemInstruction: systemPrompt },
+        })
+    );
+  } catch (error: unknown) {
+    console.error(`Answer generation failed (session ${sessionId}):`, error);
+    return chatErrorResponse(error);
+  }
 
   // 10. Prepare retrieved-source references for citation chips, response headers, and message storage.
   // one entry per document + location (several chunks from the same place would otherwise repeat
