@@ -61,8 +61,8 @@ export const config = {
      * Match all request paths except:
      * - _next/static, _next/image
      * - favicon.ico
-     * - common static asset extensions (images, fonts, css, js, maps, robots/sitemap, manifest)
+     * - common static asset extensions (images, fonts, css, js, maps, robots/sitemap, manifest, bcmap = pdf.js CMaps)
      */
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpe?g|gif|webp|avif|ico|css|js|map|woff2?|txt|xml|json|webmanifest)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpe?g|gif|webp|avif|ico|css|js|map|woff2?|txt|xml|json|webmanifest|bcmap)$).*)',
   ],
 };

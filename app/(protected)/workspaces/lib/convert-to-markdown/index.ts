@@ -33,11 +33,14 @@ import type { PdfjsModule } from '@/app/(protected)/workspaces/lib/convert-to-ma
  */
 export interface ConvertDocumentOptions extends ConversionBudget {
   pdfjs?: PdfjsModule;
+  /** where pdf.js loads its CMaps from (absolute URL ending in '/'), PDF only */
+  cMapUrl?: string;
   onProgress?: ConversionProgressListener;
   transferBytes?: boolean;
 }
 
-type ConverterInput = ConverterRunOptions & Pick<ConvertDocumentOptions, 'pdfjs' | 'transferBytes'>;
+type ConverterInput = ConverterRunOptions &
+  Pick<ConvertDocumentOptions, 'pdfjs' | 'cMapUrl' | 'transferBytes'>;
 
 type Converter = (bytes: Uint8Array, run: ConverterInput) => Promise<ConverterResult>;
 
@@ -60,12 +63,14 @@ const converterRunOptions = ({
   maxDocumentTokens,
   onProgress,
   pdfjs,
+  cMapUrl,
   transferBytes,
 }: ConvertDocumentOptions): ConverterInput => ({
   tokenBudget,
   maxDocumentTokens,
   onProgress,
   pdfjs,
+  cMapUrl,
   transferBytes,
 });
 

@@ -44,5 +44,8 @@ next-env.d.ts
 # todo files 
 *.todo
 
+# pdf.js CMaps, copied from node_modules by the postinstall script (package.json)
+/public/pdfjs/
+
 # misc folder for dev
 /stack

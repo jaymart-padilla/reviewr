@@ -28,6 +28,13 @@ import {
 
 const { SOURCE, MESSAGE, PROGRESS_MIN_INTERVAL_MS } = CONVERSION_WORKER;
 
+/**
+ * CJK text needs pdf.js's CMap files (character tables): binary .bcmap data, not JS, so they can't be imported and
+ * the bundler never ships them. postinstall copies them to public/pdfjs/cmaps/, and cMapUrl tells pdf.js where to
+ * fetch them. Only CJK PDFs whose fonts aren't embedded (e.g. UniJIS-UCS2-H) need them; other PDFs fetch nothing.
+ */
+const PDF_CMAPS_PATH = '/pdfjs/cmaps/';
+
 /** pdf.js looks for an already loaded worker module here (its fake-worker mode). */
 const pdfjsScope = globalThis as typeof globalThis & { pdfjsWorker?: unknown };
 
@@ -70,6 +77,8 @@ self.addEventListener('message', async (event: MessageEvent<ConvertMessage | nul
     const result = await convertDocument(bytes, data.fileType, {
       ...pickBudget(data),
       pdfjs,
+      // pdf.js fetches CMaps itself and needs an absolute URL; a Worker has no page URL to resolve against
+      cMapUrl: new URL(PDF_CMAPS_PATH, self.location.origin).href,
       onProgress,
       transferBytes: true,
     });

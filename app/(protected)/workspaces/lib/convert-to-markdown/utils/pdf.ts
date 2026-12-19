@@ -226,6 +226,10 @@ export interface PdfjsModule {
  */
 interface PdfOptions extends ConverterRunOptions {
   pdfjs?: PdfjsModule;
+  /** where pdf.js fetches its CMap files (character tables) from: absolute URL ending in '/'. pdf.js has no default
+   *  address, so without it CJK text comes out empty (an all-CJK PDF fails as NO_TEXT, a mixed one silently loses
+   *  that text) */
+  cMapUrl?: string;
   transferBytes?: boolean;
 }
 
@@ -401,7 +405,7 @@ export async function pdfToMarkdown(
   options: PdfOptions
 ): Promise<{ markdown: string; pageCount: number; warnings: string[] }> {
   const cfg = PDF_TO_MD_CONFIG;
-  const { pdfjs, onProgress, transferBytes = false } = options;
+  const { pdfjs, cMapUrl, onProgress, transferBytes = false } = options;
   if (!pdfjs?.getDocument) {
     throw new TypeError('pdfToMarkdown: options.pdfjs (the pdfjs-dist legacy build) is required');
   }
@@ -412,6 +416,7 @@ export async function pdfToMarkdown(
   }
   const loadingTask = pdfjs.getDocument({
     ...cfg.loadOptions,
+    cMapUrl,
     maxImageSize: cfg.maxImageSizeForFontPass,
     data: transferBytes ? bytes : new Uint8Array(bytes), // pdf.js may transfer (detach) it: copy unless handed over
   });
