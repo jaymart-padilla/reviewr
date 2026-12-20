@@ -43,6 +43,14 @@ export const metadata: Metadata = {
   },
 };
 
+/** WebSite structured data: Google takes the site name shown in search results from this. */
+const websiteJsonLd = {
+  '@context': 'https://schema.org', // vocabulary the labels below come from (the dictionary Google, Bing and others share)
+  '@type': 'WebSite', // what is described: the whole website, not a product or an article
+  name: siteConfig.name,
+  url: new URL('/', siteConfig.url).href, // home address
+};
+
 export default async function RootLayout({
   children,
 }: Readonly<{
@@ -62,6 +70,13 @@ export default async function RootLayout({
       suppressHydrationWarning
     >
       <body className="flex min-h-full flex-col motion-reduce:transition-none dark:bg-black">
+        <script
+          type="application/ld+json"
+          // '<' escaped so the JSON can never close the script tag (Next.js JSON-LD guide)
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(websiteJsonLd).replace(/</g, '\\u003c'),
+          }}
+        />
         <ThemeProvider
           attribute="class"
           defaultTheme="system"
