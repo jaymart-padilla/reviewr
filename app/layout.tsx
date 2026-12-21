@@ -1,5 +1,6 @@
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from '@/components/theme/Toaster';
+import { NavigationProgress } from '@/components/navigation-progress';
 import { Geist, Geist_Mono, Inter } from 'next/font/google';
 import { ThemeProvider } from '@/components/theme/theme-provider';
 import { siteConfig } from '@/lib/config';
@@ -85,6 +86,7 @@ export default async function RootLayout({
         >
           <TooltipProvider delay={150}>{children}</TooltipProvider>
           <Toaster />
+          <NavigationProgress />
         </ThemeProvider>
       </body>
     </html>

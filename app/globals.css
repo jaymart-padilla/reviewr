@@ -116,6 +116,17 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+
+  /* navigation bar (components/navigation-progress.tsx): a 1/3-wide bar sliding off-screen left to off-screen right */
+  --animate-navigation-progress: navigation-progress 1.2s ease-in-out infinite;
+  @keyframes navigation-progress {
+    from {
+      translate: -100%;
+    }
+    to {
+      translate: 300%;
+    }
+  }
 }
 
 :root {
