@@ -119,7 +119,7 @@ export function ReviewrCover({
             aria-hidden="true"
           />
         </Button>
-        <div className="mt-auto flex w-full flex-col items-center gap-3">
+        <div className="mt-auto flex w-full flex-col items-center gap-3 pt-2">
           <span className="text-book-tiny text-book-gold/60 book-mobile:text-book-micro book-mobile:tracking-widest tracking-widest">
             STOP REREADING. START UNDERSTANDING.
           </span>
