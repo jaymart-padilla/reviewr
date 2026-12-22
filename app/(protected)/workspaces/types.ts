@@ -4,7 +4,7 @@ export type WorkspaceWithDocumentCount = Tables<'workspaces'> & {
   document_count: number;
 };
 
-/** Refer to supabase > `match_document_chunks` RPC. */
+/** Refer to supabase > `match_document_chunks` and `sample_document_chunks` RPCs. */
 export interface DocumentChunkMatch {
   id: string;
   document_id: string;
@@ -17,7 +17,6 @@ export interface DocumentChunkMatch {
   section: string | null;
   file_name: string;
   file_type: Tables<'documents'>['file_type'];
-  similarity: number;
 }
 
 // chat

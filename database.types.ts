@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.5"
+    PostgrestVersion: "14.18"
   }
   graphql_public: {
     Tables: {
@@ -48,6 +48,7 @@ export type Database = {
           session_id: string
           sources: Json | null
         }
+        ComputedFields: never
         Insert: {
           content: string
           created_at?: string
@@ -84,6 +85,7 @@ export type Database = {
           user_id: string
           workspace_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -131,6 +133,7 @@ export type Database = {
           page_number: number | null
           workspace_id: string
         }
+        ComputedFields: never
         Insert: {
           chunk_index: number
           content: string
@@ -189,6 +192,7 @@ export type Database = {
           user_id: string
           workspace_id: string
         }
+        ComputedFields: never
         Insert: {
           chunk_estimate?: number | null
           created_at?: string
@@ -251,6 +255,7 @@ export type Database = {
           role: Database["public"]["Enums"]["role"]
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar?: string | null
           created_at?: string
@@ -280,6 +285,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           description?: string | null
@@ -358,6 +364,23 @@ export type Database = {
           page_number: number
           section: string
           similarity: number
+        }[]
+      }
+      sample_document_chunks: {
+        Args: {
+          match_count: number
+          match_document_ids: string[]
+          match_workspace_id: string
+        }
+        Returns: {
+          content: string
+          document_id: string
+          file_name: string
+          file_type: Database["public"]["Enums"]["documents_file_type"]
+          id: string
+          page_end: number
+          page_number: number
+          section: string
         }[]
       }
       workspace_ingest_usage: {

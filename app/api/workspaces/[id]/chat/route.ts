@@ -10,6 +10,7 @@ import {
 } from '@/app/(protected)/workspaces/ai/lib/embeddings';
 import {
   AI_MODELS,
+  DOCUMENT_SAMPLE_CHUNK_LIMIT,
   RECENT_TURN_HISTORY_LIMIT,
   VECTOR_SIMILARITY_SEARCH_MATCH_LIMIT,
   VECTOR_SIMILARITY_SEARCH_MATCH_THRESHOLD,
@@ -21,7 +22,10 @@ import {
   formatContextHeader,
 } from '@/app/(protected)/workspaces/chat/lib/format-sources';
 import { buildSystemPrompt } from '@/app/(protected)/workspaces/lib/build-system-prompt';
-import { buildReformulateQueryPrompt } from '@/app/(protected)/workspaces/lib/build-reformulate-query-prompt';
+import {
+  buildReformulateQueryPrompt,
+  searchPlanSchema,
+} from '@/app/(protected)/workspaces/lib/build-reformulate-query-prompt';
 import type { DocumentChunkMatch } from '@/app/(protected)/workspaces/types';
 
 const chatRequestSchema = z.object({
@@ -39,6 +43,10 @@ const CHAT_ERRORS = Object.freeze({
   BUSY: 'The AI service is busy right now. Retry in a moment.',
   FAILED: 'Something went wrong while answering. Retry in a moment.',
 });
+
+/** Put before the passages when a request about whole files got the maximum number of chunks. */
+const SAMPLE_NOTE =
+  '(These passages are a sample of the requested files, not their full text. If your output format allows prose, tell the user briefly that the result is based on a sample.)';
 
 /** A Gemini model that no longer exists (retired): another model can still answer. */
 const MODEL_NOT_FOUND_STATUS = 404;
@@ -144,84 +152,141 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     );
   }
 
-  // 4. Load recent chat messages, excluding the current user message, in conversation order | use it when available, to produce a standalone search query.
+  // 4. Load the ready documents and recent chat messages (excluding the current user message, in conversation order), then plan the search:
+  // a standalone search query, and whether the message is about a topic, whole files or the whole workspace.
   const supabase = createServiceClient();
 
-  const { data: history } = await supabase
-    .from('chat_messages')
-    .select('role, content')
-    .eq('session_id', sessionId)
-    .neq('id', userMessageId)
-    .order('created_at', { ascending: false })
-    .limit(RECENT_TURN_HISTORY_LIMIT);
+  const [{ data: history }, { data: readyDocuments }] = await Promise.all([
+    supabase
+      .from('chat_messages')
+      .select('role, content')
+      .eq('session_id', sessionId)
+      .neq('id', userMessageId)
+      .order('created_at', { ascending: false })
+      .limit(RECENT_TURN_HISTORY_LIMIT),
+    supabase
+      .from('documents')
+      .select('id, file_name')
+      .eq('workspace_id', workspaceId)
+      .eq('status', 'ready')
+      .order('created_at'),
+  ]);
   const recentTurns = (history ?? []).reverse();
+  const documents = readyDocuments ?? [];
 
   let searchQuery = content;
+  let wholeDocumentIds: string[] = []; // stays empty for questions about a topic
+  let namesFiles = false;
 
-  // reformulate query for retrieval (only if history exists)
-  if (recentTurns.length > 0) {
-    const historyText = recentTurns
-      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
-      .join('\n');
+  const historyText = recentTurns
+    .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+    .join('\n');
 
-    try {
-      const reformulation = await withModelFallback(
-        AI_MODELS.queryReformulation,
-        AI_MODELS.contentGeneration,
-        (model) =>
-          ai.models.generateContent({
-            model,
-            contents: [
-              {
-                role: 'user',
-                parts: [{ text: content }],
-              },
-            ],
-            config: {
-              systemInstruction: buildReformulateQueryPrompt(historyText),
-            },
-          })
-      );
-      searchQuery = reformulation.text?.trim() || content;
-    } catch (error: unknown) {
-      // the original message still searches the documents, only without the history's context
-      console.error(
-        `Query reformulation failed (session ${sessionId}), searching with the original message:`,
-        error
-      );
-    }
-  }
-
-  // 5. Convert the search query into an embedding for similarity search.
-  // queries and documents use their own task types (asymmetric retrieval): embedQuery embeds as
-  // RETRIEVAL_QUERY, clipped to the model's input limit
-  let queryEmbedding: number[];
   try {
-    queryEmbedding = await embedQuery(searchQuery);
+    const response = await withModelFallback(
+      AI_MODELS.queryReformulation,
+      AI_MODELS.contentGeneration,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: content }],
+            },
+          ],
+          config: {
+            systemInstruction: buildReformulateQueryPrompt(
+              historyText,
+              documents.map((d) => d.file_name)
+            ),
+            responseMimeType: 'application/json',
+            responseJsonSchema: z.toJSONSchema(searchPlanSchema),
+          },
+        })
+    );
+    const plan = searchPlanSchema.parse(JSON.parse(response.text ?? ''));
+
+    // without history there is nothing to resolve: search with the user's own words
+    if (recentTurns.length > 0) searchQuery = plan.query.trim() || content;
+
+    if (plan.scope === 'workspace') {
+      wholeDocumentIds = documents.map((d) => d.id);
+    } else if (plan.scope === 'files') {
+      namesFiles = true;
+      wholeDocumentIds = documents
+        .filter((_, i) => plan.fileNumbers.includes(i + 1))
+        .map((d) => d.id);
+    }
   } catch (error: unknown) {
-    console.error(`Query embedding failed (session ${sessionId}):`, error);
-    return chatErrorResponse(error);
+    // the original message still searches the documents, only without the history's context
+    console.error(
+      `Search planning failed (session ${sessionId}), searching with the original message:`,
+      error
+    );
   }
-
-  // 6. Retrieve relevant document chunks from this workspace using vector similarity.
-  // vector similarity search | ref: db functions > `match_document_chunks`
-  const { data, error } = await supabase.rpc('match_document_chunks', {
-    query_embedding: asPgVector(queryEmbedding),
-    match_workspace_id: workspaceId,
-    match_count: VECTOR_SIMILARITY_SEARCH_MATCH_LIMIT,
-    match_threshold: VECTOR_SIMILARITY_SEARCH_MATCH_THRESHOLD,
-  });
-  if (error) throw error;
-
-  if (!data) throw new Error('No matches returned');
 
   // generated rpc types can't express nullable columns: page_number, page_end and section are null
   // for chunks without them (docx/txt pages, single-page chunks)
-  const matches: DocumentChunkMatch[] = data;
+  let matches: DocumentChunkMatch[] = [];
 
-  // 7. Label retrieved passages with their sources and build the mode-specific system prompt.
-  // build context block with citations (the location the system prompt asks the model to copy)
-  const context = matches.map((m) => `${formatContextHeader(m)}\n${m.content}`).join('\n\n');
+  // 5. Whole files or workspace: read chunks spread evenly over them | ref: db functions > `sample_document_chunks`
+  if (wholeDocumentIds.length > 0) {
+    const { data, error } = await supabase.rpc('sample_document_chunks', {
+      match_workspace_id: workspaceId,
+      match_document_ids: wholeDocumentIds,
+      match_count: DOCUMENT_SAMPLE_CHUNK_LIMIT,
+    });
+    if (error) throw error;
+    matches = data;
+  }
+  const isSample = matches.length === DOCUMENT_SAMPLE_CHUNK_LIMIT;
+
+  // 6. Topic questions: retrieve the chunks most similar to the search query.
+  // Workspace-wide requests rely on sampling for broad coverage of learning materials (ex: "Quiz me on all files").
+  // Named-file requests may target specific content, so supplement sampled files with
+  // vector search to recover relevant passages that sampling may have skipped (namesFiles && isSample).
+  if (wholeDocumentIds.length === 0 || (namesFiles && isSample)) {
+    // queries and documents use their own task types (asymmetric retrieval): embedQuery embeds as
+    // RETRIEVAL_QUERY, clipped to the model's input limit
+    let queryEmbedding: number[];
+    try {
+      queryEmbedding = await embedQuery(searchQuery);
+    } catch (error: unknown) {
+      console.error(`Query embedding failed (session ${sessionId}):`, error);
+      return chatErrorResponse(error);
+    }
+
+    // vector similarity search | ref: db functions > `match_document_chunks`
+    const { data, error } = await supabase.rpc('match_document_chunks', {
+      query_embedding: asPgVector(queryEmbedding),
+      match_workspace_id: workspaceId,
+      // the search covers every file: ask for more, so the named files' best chunks are among them
+      match_count: isSample ? DOCUMENT_SAMPLE_CHUNK_LIMIT : VECTOR_SIMILARITY_SEARCH_MATCH_LIMIT,
+      match_threshold: VECTOR_SIMILARITY_SEARCH_MATCH_THRESHOLD,
+    });
+    if (error) throw error;
+
+    if (!data) throw new Error('No matches returned');
+
+    if (isSample) {
+      // For sampled named files, prepend up to 5 relevant vector matches to the existing sampled chunks, removing duplicates.
+      const bestMatches = data
+        .filter((m) => wholeDocumentIds.includes(m.document_id))
+        .slice(0, VECTOR_SIMILARITY_SEARCH_MATCH_LIMIT);
+      const bestIds = bestMatches.map((m) => m.id);
+      // best matches first: sources that don't fit the header are dropped from the end
+      matches = [...bestMatches, ...matches.filter((m) => !bestIds.includes(m.id))];
+    } else {
+      // For regular topic questions, use the vector search results directly.
+      matches = data;
+    }
+  }
+
+  // 7. Label each retrieved passage with its source filename and location so the AI
+  // can cite it accurately, then build the mode-specific system prompt.
+  const passages = matches.map((m) => `${formatContextHeader(m)}\n${m.content}`);
+  const context = (isSample ? [SAMPLE_NOTE, ...passages] : passages).join('\n\n');
 
   const systemPrompt = buildSystemPrompt(context, mode, {
     isReadmeEnabled: workspace.is_readme_enabled,
