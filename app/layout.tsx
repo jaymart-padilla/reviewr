@@ -49,6 +49,7 @@ const websiteJsonLd = {
   '@context': 'https://schema.org', // vocabulary the labels below come from (the dictionary Google, Bing and others share)
   '@type': 'WebSite', // what is described: the whole website, not a product or an article
   name: siteConfig.name,
+  alternateName: new URL(siteConfig.url).host, // backup name if Google isn't confident in the first
   url: new URL('/', siteConfig.url).href, // home address
 };
 
