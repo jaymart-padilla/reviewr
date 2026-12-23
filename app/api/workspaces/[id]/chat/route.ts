@@ -26,6 +26,7 @@ import {
   buildReformulateQueryPrompt,
   searchPlanSchema,
 } from '@/app/(protected)/workspaces/lib/build-reformulate-query-prompt';
+import type { Content } from '@google/genai';
 import type { DocumentChunkMatch } from '@/app/(protected)/workspaces/types';
 
 const chatRequestSchema = z.object({
@@ -55,6 +56,9 @@ const RATE_LIMITED_STATUS = 429;
 /** Planning normally takes about 1s: a hung request must not hold up the reply. Applies per model, so 10 s at worst. */
 const SEARCH_PLAN_TIMEOUT_MS = 5_000;
 
+/** Longest wait for new answer text. Restarts with every chunk, so long answers are never cut off. */
+const ANSWER_SILENCE_TIMEOUT_MS = 30_000;
+
 /** request() with `model`, then once with `fallback` when another model could succeed. */
 async function withModelFallback<T>(
   model: string,
@@ -64,14 +68,35 @@ async function withModelFallback<T>(
   try {
     return await request(model);
   } catch (error: unknown) {
-    const timedOut = error instanceof Error && error.name === 'AbortError';
     const canFallBack =
-      timedOut ||
-      isRetryableEmbeddingError(error) ||
-      httpStatusOf(error) === MODEL_NOT_FOUND_STATUS;
+      isRetryableEmbeddingError(error) || httpStatusOf(error) === MODEL_NOT_FOUND_STATUS;
     if (!canFallBack) throw error;
     console.warn(`${model} failed, retrying with ${fallback}:`, error);
     return request(fallback);
+  }
+}
+
+/**
+ * Streams the AI's answer piece by piece.
+ * The timer restarts with every chunk, so long answers are never cut off.
+ * Throws an AbortError if no new chunk arrives within ANSWER_SILENCE_TIMEOUT_MS.
+ * Example: yields "Osmosis is", then " the movement of water", then ends (done: true).
+ */
+async function* streamAnswer(model: string, contents: Content[], systemInstruction: string) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ANSWER_SILENCE_TIMEOUT_MS);
+  try {
+    const stream = await ai.models.generateContentStream({
+      model,
+      contents,
+      config: { systemInstruction, abortSignal: controller.signal },
+    });
+    for await (const chunk of stream) {
+      timer.refresh();
+      if (chunk.text) yield chunk.text;
+    }
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -310,18 +335,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   ];
 
   // 9. Request a streamed answer using the document context and conversation.
-  // stream from the LLM | HTTP errors (429, 503, ...) are thrown here, before any text, so the fallback can still switch models
-  let stream: Awaited<ReturnType<typeof ai.models.generateContentStream>>;
+  // stream from the LLM | waits for the first text: HTTP errors (429, 503, ...) and timeouts are thrown here, so the fallback can still switch models
+  let answer: {
+    first: IteratorResult<string, void>;
+    chunks: ReturnType<typeof streamAnswer>;
+  };
   try {
-    stream = await withModelFallback(
+    answer = await withModelFallback(
       AI_MODELS.contentGeneration,
       AI_MODELS.queryReformulation,
-      (model) =>
-        ai.models.generateContentStream({
-          model,
-          contents,
-          config: { systemInstruction: systemPrompt },
-        })
+      async (model) => {
+        // Get only the first text: receiving it means the streaming has started, so step 11 can loop through the rest until it's done.
+        // If it times out or hits a temporary error before that, withModelFallback tries the second model.
+        const chunks = streamAnswer(model, contents, systemPrompt);
+        return { first: await chunks.next(), chunks };
+      }
     );
   } catch (error: unknown) {
     console.error(`Answer generation failed (session ${sessionId}):`, error);
@@ -346,11 +374,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const readable = new ReadableStream({
     async start(controller) {
       try {
-        for await (const chunk of stream) {
-          const text = chunk.text ?? '';
-          if (!text) continue;
-          fullText += text;
-          controller.enqueue(encoder.encode(text));
+        // Send the first text (already received in step 9), then each next one until the answer ends (done: true).
+        // If the AI goes silent midway, next() throws and the catch below ends the reply without saving it.
+        for (let next = answer.first; !next.done; next = await answer.chunks.next()) {
+          fullText += next.value;
+          controller.enqueue(encoder.encode(next.value));
         }
       } catch (streamError) {
         console.error(`Chat stream failed (session ${sessionId}):`, streamError);

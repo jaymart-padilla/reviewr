@@ -94,7 +94,12 @@ export const QUERY_EMBEDDING = Object.freeze({
   BACKOFF_FACTOR: 2,
   /** A longer wait (e.g. a 429's RetryInfo delay once a quota ran out) fails the query instead of holding it. */
   MAX_RETRY_WAIT_MS: 2_000,
+  /** Per attempt: a hung request is retried instead of holding the chat message. */
+  TIMEOUT_MS: 5_000,
 });
+
+/** Per indexing batch: a hung request is retried instead of using up the whole run. */
+const DOCUMENT_EMBEDDING_TIMEOUT_MS = 30_000;
 
 const MS_PER_SECOND = 1_000;
 
@@ -405,6 +410,8 @@ export function httpStatusOf(error: unknown): number | null {
 
 /** Transient: a retryable HTTP status, or no status and a retryable network code (error.code / error.cause.code). */
 export function isRetryableEmbeddingError(error: unknown): boolean {
+  // our own timeout (abortSignal); its numeric code is not an HTTP status
+  if (error instanceof Error && error.name === 'AbortError') return true;
   const status = httpStatusOf(error);
   if (status !== null) return EMBEDDING_API_ERRORS.RETRYABLE_STATUS.includes(status);
   const { code, cause } = (error ?? {}) as { code?: unknown; cause?: { code?: unknown } | null };
@@ -442,7 +449,11 @@ export function asPgVector(values: number[]): string {
 export async function embedDocumentGroup(
   group: Pick<EmbeddingInputGroup, 'inputs'>
 ): Promise<number[][]> {
-  const response = await ai.models.embedContent(toEmbedContentParams(group, AI_MODELS.embedding));
+  const params = toEmbedContentParams(group, AI_MODELS.embedding);
+  const response = await ai.models.embedContent({
+    ...params,
+    config: { ...params.config, abortSignal: AbortSignal.timeout(DOCUMENT_EMBEDDING_TIMEOUT_MS) },
+  });
   return (response.embeddings ?? []).map((embedding) => embedding.values ?? []);
 }
 
@@ -450,7 +461,11 @@ export async function embedDocumentGroup(
 export async function embedQuery(text: string): Promise<number[]> {
   const input = buildQueryEmbeddingInput(text, ACTIVE_MODEL_LIMITS.embedding);
   const response = await withQueryRetry(() =>
-    ai.models.embedContent({ model: AI_MODELS.embedding, ...input })
+    ai.models.embedContent({
+      model: AI_MODELS.embedding,
+      ...input,
+      config: { ...input.config, abortSignal: AbortSignal.timeout(QUERY_EMBEDDING.TIMEOUT_MS) },
+    })
   );
   const embedding = response.embeddings?.[0]?.values;
 
