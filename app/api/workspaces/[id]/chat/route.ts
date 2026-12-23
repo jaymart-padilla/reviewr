@@ -53,8 +53,8 @@ const SAMPLE_NOTE =
 const MODEL_NOT_FOUND_STATUS = 404;
 const RATE_LIMITED_STATUS = 429;
 
-/** Planning normally takes about 1s: a hung request must not hold up the reply. Applies per model, so 10 s at worst. */
-const SEARCH_PLAN_TIMEOUT_MS = 5_000;
+/** Planning normally takes about 1s: a hung request must not hold up the reply. Applies per model, so 20 s at worst. */
+const SEARCH_PLAN_TIMEOUT_MS = 10_000;
 
 /** Longest wait for new answer text. Restarts with every chunk, so long answers are never cut off. */
 const ANSWER_SILENCE_TIMEOUT_MS = 30_000;
@@ -320,10 +320,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const passages = matches.map((m) => `${formatContextHeader(m)}\n${m.content}`);
   const context = (isSample ? [SAMPLE_NOTE, ...passages] : passages).join('\n\n');
 
-  const systemPrompt = buildSystemPrompt(context, mode, {
-    isReadmeEnabled: workspace.is_readme_enabled,
-    content: workspace.readme_content,
-  });
+  const systemPrompt = buildSystemPrompt(
+    context,
+    mode,
+    documents.map((d) => d.file_name),
+    {
+      isReadmeEnabled: workspace.is_readme_enabled,
+      content: workspace.readme_content,
+    }
+  );
 
   // 8. Prepare recent conversation turns and the original user message for the answering AI.
   const contents = [
