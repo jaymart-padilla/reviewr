@@ -11,7 +11,7 @@ import type { ChatMode, SourceRef } from '@/app/(protected)/workspaces/types';
 /** Shown in the failed reply bubble when the server sent no message, or the stream broke mid-answer. */
 const REPLY_ERRORS = Object.freeze({
   FAILED: 'Could not get a response.',
-  INTERRUPTED: 'The answer was cut off. Retry.',
+  INTERRUPTED: 'The answer was cut off.',
 });
 
 async function streamAssistantReply({

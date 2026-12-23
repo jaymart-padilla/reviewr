@@ -90,7 +90,8 @@ export function ChatMessageItem({
             className="text-destructive flex cursor-pointer items-center gap-1 px-3 text-xs"
           >
             <RotateCcw className="size-3" />
-            Failed to send — retry {message._error && ` | ${message._error}`}
+            {isOwnMessage ? 'Failed to send — retry' : 'Retry'}{' '}
+            {message._error && ` | ${message._error}`}
           </button>
         )}
         {/* ambiguous type | refer: app\(protected)\workspaces\types.ts :ChatMessage */}
