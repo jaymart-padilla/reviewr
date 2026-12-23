@@ -52,6 +52,9 @@ const SAMPLE_NOTE =
 const MODEL_NOT_FOUND_STATUS = 404;
 const RATE_LIMITED_STATUS = 429;
 
+/** Planning normally takes about 1s: a hung request must not hold up the reply. Applies per model, so 10 s at worst. */
+const SEARCH_PLAN_TIMEOUT_MS = 5_000;
+
 /** request() with `model`, then once with `fallback` when another model could succeed. */
 async function withModelFallback<T>(
   model: string,
@@ -61,8 +64,11 @@ async function withModelFallback<T>(
   try {
     return await request(model);
   } catch (error: unknown) {
+    const timedOut = error instanceof Error && error.name === 'AbortError';
     const canFallBack =
-      isRetryableEmbeddingError(error) || httpStatusOf(error) === MODEL_NOT_FOUND_STATUS;
+      timedOut ||
+      isRetryableEmbeddingError(error) ||
+      httpStatusOf(error) === MODEL_NOT_FOUND_STATUS;
     if (!canFallBack) throw error;
     console.warn(`${model} failed, retrying with ${fallback}:`, error);
     return request(fallback);
@@ -202,6 +208,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             ),
             responseMimeType: 'application/json',
             responseJsonSchema: z.toJSONSchema(searchPlanSchema),
+            abortSignal: AbortSignal.timeout(SEARCH_PLAN_TIMEOUT_MS),
           },
         })
     );
