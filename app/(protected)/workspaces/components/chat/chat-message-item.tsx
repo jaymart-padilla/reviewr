@@ -3,6 +3,7 @@ import { RotateCcw } from 'lucide-react';
 import { SourceList } from '@/app/(protected)/workspaces/components/chat/source-list';
 import { TypingDots } from '@/app/(protected)/workspaces/components/chat/typing-dots';
 import { parseStructuredContent } from '@/app/(protected)/workspaces/chat/lib/parse-structured';
+import { remarkCitations } from '@/app/(protected)/workspaces/chat/lib/remark-citations';
 import { StructuredContentRenderer } from '@/app/(protected)/workspaces/components/chat/structured-content-renderer';
 import { BRAND } from '@/lib/constants';
 import { cn } from '@/lib/utils';
@@ -27,7 +28,7 @@ export function ChatMessageItem({
       <div
         className={cn('flex flex-col gap-1', {
           'items-end': isOwnMessage,
-          'w-fit max-w-[75%]': !structuredItems,
+          'w-fit max-w-[min(75%,37rem)]': !structuredItems, // 37rem keeps long lines readable
           'w-full max-w-[90%]': structuredItems,
         })}
       >
@@ -73,11 +74,13 @@ export function ChatMessageItem({
                 'prose dark:prose-invert prose-sm max-w-none wrap-break-word',
                 'prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5',
                 'prose-headings:mt-2 prose-headings:mb-1 prose-headings:text-sm prose-headings:font-semibold',
-                'prose-strong:text-foreground prose-p:text-foreground prose-li:text-foreground',
-                'first:prose-p:mt-0 last:prose-p:mb-0'
+                'prose-strong:text-foreground prose-p:text-foreground/80 prose-li:text-foreground/80 marker:text-foreground/60',
+                '[&_blockquote_:not(pre)>code]:text-foreground',
+                'first:prose-p:mt-0 last:prose-p:mb-0',
+                isFailed && 'prose-p:text-foreground' // the bubble is already faded
               )}
             >
-              <ReactMarkdown>{displayContent}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkCitations]}>{displayContent}</ReactMarkdown>
             </div>
           ) : (
             displayContent
