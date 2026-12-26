@@ -30,7 +30,7 @@ export function WorkspaceCard({ workspace }: { workspace: WorkspaceWithDocumentC
         <div className="text-muted-foreground/70 text-book-caption mt-3 flex items-center justify-between">
           <span className="flex items-center gap-1">
             <FileText className="h-3 w-3" />{' '}
-            {`${document_count} ${document_count > 0 ? 'documents' : 'document'}`}
+            {`${document_count} ${document_count === 1 ? 'document' : 'documents'}`}
           </span>
         </div>
       </CardContent>
