@@ -1,0 +1,38 @@
+/*
+ * Boring Mode on: the homepage loses its colors and uses the shadcn greys (default/unthemed).
+ * The rest of the app already uses them (app/globals.css), so it needs nothing here.
+ */
+html:not([data-boring='off']) {
+  --book-canvas: var(--background);
+  --book-page: var(--card);
+  --book-ink: var(--foreground);
+  --book-shell-ink: var(--foreground);
+  --book-muted: var(--muted-foreground);
+  --book-subtle: var(--muted-foreground);
+  --book-line: var(--border);
+  --book-leaf: var(--muted-foreground);
+  --book-accent: var(--muted-foreground);
+
+  /* The cover and bookmarks look the same in light and dark, like the chart greys. */
+  --book-cover: var(--chart-5);
+  --book-gold: var(--chart-1);
+  --book-chapter-about: var(--chart-3);
+  --book-chapter-login: oklch(0.72 0 0);
+  --book-chapter-signup: var(--chart-4);
+  --book-chapter-continue: var(--chart-4);
+  --book-chapter-light: oklch(0.985 0 0);
+  --book-chapter-dark: oklch(0.205 0 0);
+
+  /* Cream text on the cover. */
+  --color-amber-50: oklch(0.985 0 0);
+}
+
+/* The feature icons on the About page use fixed Tailwind colors. */
+html:not([data-boring='off']) #about-reviewr div:has(> svg) {
+  filter: grayscale(1);
+}
+
+/* The page shadows along the spine are brown: Boring Mode turns them dark grey. */
+html:not([data-boring='off']) :is(.shadow-book-about, .shadow-book-story) {
+  --tw-shadow-color: oklch(0.4 0 0 / 40%);
+}

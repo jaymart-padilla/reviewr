@@ -3,6 +3,7 @@ import { Toaster } from '@/components/theme/Toaster';
 import { NavigationProgress } from '@/components/navigation-progress';
 import { Geist, Geist_Mono, Inter } from 'next/font/google';
 import { ThemeProvider } from '@/components/theme/theme-provider';
+import { BORING_MODE_SCRIPT } from '@/components/theme/boring-mode';
 import { siteConfig } from '@/lib/config';
 import { cn } from '@/lib/utils';
 import './globals.css';
@@ -61,6 +62,7 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
+      data-boring="off"
       className={cn(
         'h-full',
         'antialiased',
@@ -72,6 +74,7 @@ export default async function RootLayout({
       suppressHydrationWarning
     >
       <body className="flex min-h-full flex-col motion-reduce:transition-none dark:bg-black">
+        <script dangerouslySetInnerHTML={{ __html: BORING_MODE_SCRIPT }} />
         <script
           type="application/ld+json"
           // '<' escaped so the JSON can never close the script tag (Next.js JSON-LD guide)

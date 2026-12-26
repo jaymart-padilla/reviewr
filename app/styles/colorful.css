@@ -1,0 +1,6 @@
+/*
+ * Boring Mode off (the default): the colorful design. Everything it changes goes in this file.
+ * Light: html[data-boring='off'] { --background: ...; }
+ * Dark:  html[data-boring='off'].dark { --background: ...; }
+ * The light rule also applies in dark mode, so repeat each of its variables in the dark rule.
+ */
