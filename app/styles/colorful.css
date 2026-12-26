@@ -1,6 +1,149 @@
 /*
  * Boring Mode off (the default): the colorful design. Everything it changes goes in this file.
- * Light: html[data-boring='off'] { --background: ...; }
- * Dark:  html[data-boring='off'].dark { --background: ...; }
- * The light rule also applies in dark mode, so repeat each of its variables in the dark rule.
+ * Colors come from the homepage's --book-* set, which already changes between light and dark.
+ *
+ * Demo: the page design only applies to pages containing the "colorful-workspaces" class. The check sits on <html>
+ * so that menus and dialogs, which render outside the page, get the colors too.
  */
+
+/* Every page: the theme button and the palette icon in its menu are gold, so the color shows that Boring Mode is off.
+   The highlighted menu row recolors the shapes inside the icon, so they need the color too. */
+html[data-boring='off'] .colorful-icon,
+html[data-boring='off'] .colorful-icon * {
+  color: oklch(from var(--book-accent) calc(l * 0.94) calc(c * 1.6) h);
+}
+
+html[data-boring='off']:has(.colorful-workspaces) {
+  --background: var(--book-canvas);
+  --foreground: var(--book-ink);
+  --card: var(--book-page);
+  --card-foreground: var(--book-ink);
+  --popover: var(--book-page);
+  --popover-foreground: var(--book-ink);
+  --primary: var(--book-cover);
+  --primary-foreground: var(--book-gold);
+  --secondary: color-mix(in oklch, var(--book-canvas), var(--book-ink) 10%);
+  --secondary-foreground: var(--book-ink);
+  --muted: var(--secondary);
+  --muted-foreground: color-mix(in oklch, var(--book-muted), var(--book-ink) 60%);
+  --accent: var(--secondary);
+  --accent-foreground: var(--book-ink);
+  --destructive: oklch(0.47 0.19 27);
+  --border: color-mix(in oklch, var(--book-line), var(--book-ink) 15%);
+  --input: var(--border);
+  --ring: var(--book-accent);
+
+  --sidebar: var(--book-cover);
+  --sidebar-foreground: color-mix(in oklch, var(--book-gold), white 45%);
+  --sidebar-accent: color-mix(in oklch, var(--book-cover), var(--book-gold) 16%);
+  --sidebar-accent-foreground: var(--sidebar-foreground);
+  --sidebar-border: color-mix(in oklch, var(--book-cover), var(--book-gold) 25%);
+  --sidebar-ring: var(--book-gold);
+}
+
+html[data-boring='off'].dark:has(.colorful-workspaces) {
+  --primary: var(--book-gold);
+  --primary-foreground: var(--book-cover);
+  --destructive: oklch(0.82 0.1 22);
+  --sidebar: color-mix(in oklch, var(--book-cover), var(--book-canvas) 50%);
+}
+
+/* Gold actions on the green sidebar. */
+html[data-boring='off']:has(.colorful-workspaces) [data-slot='sidebar'] {
+  --primary: var(--book-gold);
+  --primary-foreground: var(--book-cover);
+  --border: var(--sidebar-border);
+  --ring: var(--sidebar-ring);
+  --book-accent: var(--book-gold);
+}
+
+/* Menus are normally see-through, which looks murky over the dark books. */
+html[data-boring='off']:has(.colorful-workspaces) [data-slot='dropdown-menu-content'] {
+  background-color: var(--popover);
+}
+
+/* The usual hover fade makes the button text hard to read in these colors. */
+html[data-boring='off']:has(.colorful-workspaces)
+  [data-slot='dialog-content']
+  [data-slot='button'].bg-primary:hover {
+  background-color: color-mix(in oklab, var(--primary) 92%, transparent);
+}
+
+html[data-boring='off'] .colorful-workspaces [data-slot='sidebar-inset'] {
+  background-image: url('/textures/reviewr-library.svg');
+}
+
+/* The header uses fixed greys, and the others are too faint on cream. */
+html[data-boring='off'] .colorful-workspaces header h1 {
+  color: var(--foreground);
+}
+html[data-boring='off'] .colorful-workspaces header p,
+html[data-boring='off'] .colorful-workspaces [data-slot='sidebar-inset'] h2,
+html[data-boring='off']
+  .colorful-workspaces
+  [data-slot='sidebar-inset']
+  [data-slot='dialog-trigger']
+  p
+  + p {
+  color: var(--muted-foreground);
+}
+
+/* Each workspace is a clothbound book: spine, gold frame, page edges. */
+html[data-boring='off'] .colorful-workspaces [data-slot='card'] {
+  --foreground: var(--book-gold);
+  --card-foreground: var(--book-gold);
+  --muted: color-mix(in oklch, var(--book-cover), var(--book-gold) 20%);
+  --muted-foreground: color-mix(in oklch, var(--book-gold), white 45%);
+  --page-edge: color-mix(in oklch, var(--book-gold), white 40%);
+  padding-left: 12px;
+  color: var(--foreground);
+  border-radius: 4px 10px 10px 4px;
+  background:
+    linear-gradient(90deg, rgb(0 0 0 / 25%) 12px, rgb(0 0 0 / 45%) 12px 13px, transparent 13px),
+    repeating-linear-gradient(90deg, rgb(0 0 0 / 10%) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(rgb(255 255 255 / 4%) 0 1px, transparent 1px 4px), var(--book-cover);
+  box-shadow:
+    2px 2px 0 var(--page-edge),
+    3px 3px 0 color-mix(in oklch, var(--page-edge), black 45%),
+    5px 5px 0 var(--page-edge),
+    7px 7px 0 var(--book-cover),
+    10px 12px 18px rgb(0 0 0 / 20%);
+}
+html[data-boring='off'] .colorful-workspaces [data-slot='card']::before {
+  position: absolute;
+  inset: 8px 8px 8px 20px;
+  pointer-events: none;
+  content: '';
+  border: 1px solid color-mix(in oklch, var(--book-gold), transparent 55%);
+  border-radius: 2px 6px 6px 2px;
+}
+html[data-boring='off'] .colorful-workspaces [data-slot='card']:hover::before {
+  border-color: var(--book-gold);
+}
+html[data-boring='off'] .colorful-workspaces [data-slot='card']:has(> a:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 9px;
+}
+
+/*
+ * Mixed covers: green (the default), brick, navy, brown. Delete this block to make every book green.
+ * Counted from the last book, so adding a workspace does not recolor the others.
+ */
+html[data-boring='off'] .colorful-workspaces [data-slot='card']:nth-last-child(4n + 2) {
+  --book-cover: color-mix(in oklch, var(--book-chapter-signup), black 35%);
+}
+html[data-boring='off'] .colorful-workspaces [data-slot='card']:nth-last-child(4n + 3) {
+  --book-cover: oklch(from var(--book-chapter-continue) l calc(c * 0.5) h);
+}
+html[data-boring='off'] .colorful-workspaces [data-slot='card']:nth-last-child(4n) {
+  --book-cover: var(--book-chapter-dark);
+}
+
+/* The "New Workspace" tile is an empty slot on the shelf. */
+html[data-boring='off']
+  .colorful-workspaces
+  [data-slot='sidebar-inset']
+  [data-slot='dialog-trigger'] {
+  border-radius: 4px 10px 10px 4px;
+  box-shadow: none;
+}

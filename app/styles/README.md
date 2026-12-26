@@ -1,7 +1,7 @@
 # Boring Mode
 
 - **On:** the plain shadcn greys. `boring.css` also turns the homepage grey.
-- **Off (default):** the colorful design in `colorful.css`. Until it has styles, the homepage keeps its green and gold and the rest of the app stays grey.
+- **Off (default):** the colorful design in `colorful.css`. The homepage has its own green and gold. Pages the design does not cover yet stay grey.
 
 The setting is `data-boring` on `<html>`, which starts as `"off"`. It is saved in the browser under `boring-mode`.
 
@@ -14,14 +14,35 @@ The setting is `data-boring` on `<html>`, which starts as `"off"`. It is saved i
   - The colorful version is hidden by default: `<div className="colorful-hero hidden">`. `colorful.css` shows it.
   - The normal version gets a class such as `colorful-hide`. `colorful.css` hides it.
 - `globals.css` keeps the shadcn colors. Do not put colorful values there.
+- Every change to the design updates the list below in the same change.
 
 If one of these rules is broken, the steps below will miss something.
+
+## What the colorful design has added so far
+
+**Theme button and its menu (every page)**
+
+- Class: `colorful-icon`
+  - `components/theme/ThemeToggle.tsx`: on `<Sun>` and `<Moon>`
+  - `components/theme/boring-mode-item.tsx`: on `<Palette>`
+- Styles: the `.colorful-icon` rule in `colorful.css`, with its comment
+
+**`/workspaces` (demo)**
+
+- Class: `colorful-workspaces`
+  - `app/(protected)/workspaces/page.tsx`: on `<SidebarProvider>`
+- Styles: every rule in `colorful.css` that contains `.colorful-workspaces`, with its comment
+- Also remove the "Demo" paragraph at the top of `colorful.css`
+
+To undo one of these and keep Boring Mode, remove its class and styles, then its entry here.
+
+The design also uses the homepage's `--book-*` colors and `/textures/reviewr-library.svg`. They belong to the homepage: never delete them when removing the design.
 
 ## A. Remove the non-boring mode
 
 The app stays grey for everyone, homepage included.
 
-1. Search the pages and components for `colorful-`. Delete the elements that are only for the colorful design, and remove the `colorful-` classes from the rest.
+1. Remove the classes in the list above, then search the pages and components for `colorful-` in case one is missing from it. Delete the elements that are only for the colorful design, and remove the `colorful-` classes from the rest.
 2. Delete:
    - `app/styles/colorful.css`
    - `public/colorful/` (if it exists)
