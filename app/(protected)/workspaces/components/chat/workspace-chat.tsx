@@ -361,7 +361,7 @@ export function WorkspaceChat({ workspace }: { workspace: Tables<'workspaces'> }
 
   return (
     <div className="bg-background text-foreground flex h-full w-full flex-col antialiased">
-      <div className="border-border sticky top-0 z-20 flex items-center gap-1 border-b bg-inherit px-2 py-4">
+      <div className="border-border @container sticky top-0 z-20 flex items-center gap-1 border-b bg-inherit px-2 py-4">
         <div
           inert={!showTop}
           className={cn(
@@ -379,21 +379,23 @@ export function WorkspaceChat({ workspace }: { workspace: Tables<'workspaces'> }
             )}
           />
         </div>
-        {CHAT_MODE_OPTIONS.map((mode) => (
-          <button
-            key={mode.value}
-            type="button"
-            onClick={() => setSelectedMode(mode.value)}
-            className={cn(
-              'rounded-full px-3 py-1.5 text-sm transition-colors',
-              selectedMode === mode.value
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:bg-muted'
-            )}
-          >
-            {mode.label}
-          </button>
-        ))}
+        <div className="flex gap-1 @max-md:scrollbar-none @max-md:overflow-x-auto">
+          {CHAT_MODE_OPTIONS.map((mode) => (
+            <button
+              key={mode.value}
+              type="button"
+              onClick={() => setSelectedMode(mode.value)}
+              className={cn(
+                'rounded-full px-2 py-1.5 text-sm transition-colors @md:px-3',
+                selectedMode === mode.value
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:bg-muted'
+              )}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
         {activeState?.sessionId && (
           <Button
             type="button"
@@ -402,9 +404,10 @@ export function WorkspaceChat({ workspace }: { workspace: Tables<'workspaces'> }
             className="ml-auto gap-1.5 text-xs"
             onClick={() => setResetDialogOpen(true)}
             disabled={isResetting}
+            aria-label="Reset chat"
           >
             <RefreshCw className={cn('size-3.5', isResetting && 'animate-spin')} />
-            Reset chat
+            <span className="hidden @md:inline">Reset chat</span>
           </Button>
         )}
 
