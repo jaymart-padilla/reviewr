@@ -182,6 +182,7 @@ export function SignUpForm({ className, ...props }: React.ComponentPropsWithoutR
                     name="name"
                     type="text"
                     placeholder="Your name"
+                    autoComplete="off"
                     required
                     autoFocus
                     value={formData.name}
