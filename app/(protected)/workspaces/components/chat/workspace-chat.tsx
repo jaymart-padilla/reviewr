@@ -436,17 +436,17 @@ export function WorkspaceChat({ workspace }: { workspace: Tables<'workspaces'> }
         </AlertDialog>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-4 xl:px-14">
+      <div className="flex flex-1 flex-col space-y-4 overflow-y-auto p-4 xl:px-14">
         {!selectedMode ? (
-          <div className="text-muted-foreground text-center text-sm">
+          <div className="text-muted-foreground m-auto text-center text-sm">
             Choose a mode above to start chatting.
           </div>
         ) : isModeLoading ? (
-          <div className="text-muted-foreground text-center text-sm">Loading…</div>
+          <div className="text-muted-foreground m-auto text-center text-sm">Loading…</div>
         ) : (
           <>
             {activeState!.messages.length === 0 && streamingText === null && (
-              <div className="text-muted-foreground text-center text-sm">
+              <div className="text-muted-foreground m-auto text-center text-sm">
                 No messages yet. Start the conversation!
               </div>
             )}
