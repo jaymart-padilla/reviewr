@@ -196,7 +196,7 @@ export function SignUpForm({ className, ...props }: React.ComponentPropsWithoutR
                   </Button>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                     className="w-full"
                     onClick={() => setStep(1)}
                   >
