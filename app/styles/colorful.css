@@ -244,3 +244,23 @@ html[data-boring='off'] .colorful-auth [data-slot='card-header'] {
 html[data-boring='off'] .colorful-auth .text-red-500 {
   color: var(--destructive);
 }
+
+/* Toasts (every page): small book covers. Green, brick for errors, brown for warnings, like the workspace books. */
+html[data-boring='off'] [data-sonner-toast][data-styled='true'] {
+  --normal-bg: var(--book-cover);
+  --normal-text: color-mix(in oklch, var(--book-gold), white 45%);
+  --normal-border: color-mix(in oklch, var(--normal-bg), var(--book-gold) 45%);
+  border-radius: 4px 10px 10px 4px;
+}
+html[data-boring='off'] [data-sonner-toast][data-styled='true'][data-type='error'] {
+  --normal-bg: color-mix(in oklch, var(--book-chapter-signup), black 35%);
+}
+html[data-boring='off'] [data-sonner-toast][data-styled='true'][data-type='warning'] {
+  --normal-bg: var(--book-chapter-dark);
+}
+html[data-boring='off'] [data-sonner-toast][data-styled='true'] [data-icon] {
+  color: var(--book-gold);
+}
+html[data-boring='off'] [data-sonner-toast][data-styled='true'] [data-description] {
+  color: inherit;
+}

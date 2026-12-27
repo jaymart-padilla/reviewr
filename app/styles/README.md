@@ -27,6 +27,11 @@ If one of these rules is broken, the steps below will miss something.
   - `components/theme/boring-mode-item.tsx`: on `<Palette>`
 - Styles: the `.colorful-icon` rule in `colorful.css`, with its comment
 
+**Toasts, the small pop-up messages (every page)**
+
+- Class: none. The styles use the toast library's own `data-sonner-toast` attribute.
+- Styles: every rule in `colorful.css` that contains `[data-sonner-toast]`, with its comment
+
 **`/workspaces` and the inside of a workspace (demo)**
 
 - Class: `colorful-workspaces`
