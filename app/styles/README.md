@@ -37,6 +37,19 @@ If one of these rules is broken, the steps below will miss something.
 - Styles: every rule in `colorful.css` that contains `.colorful-workspaces` or `.colorful-chat`, with its comment
 - Also remove the "Demo" paragraph at the top of `colorful.css`
 
+**The sign-in and account pages**
+
+- Class: `colorful-auth`, on the outermost `<div>` of:
+  - `app/auth/login/page.tsx`
+  - `app/auth/sign-up/page.tsx`
+  - `app/auth/sign-up-success/page.tsx`
+  - `app/auth/forgot-password/page.tsx`
+  - `app/auth/update-password/page.tsx`
+  - `app/auth/error/page.tsx`
+- Styles: every rule in `colorful.css` that contains `.colorful-auth`, with its comment
+
+Three rules (the colors, the dark colors and the button hover) serve both the workspace and the sign-in pages: their selector has `:is(.colorful-workspaces, .colorful-auth)`. When undoing only one of the two, keep these rules and take just its class out of the selector.
+
 To undo one of these and keep Boring Mode, remove its class and styles, then its entry here.
 
 The design also uses the homepage's `--book-*` colors and `/textures/reviewr-library.svg`. They belong to the homepage: never delete them when removing the design.

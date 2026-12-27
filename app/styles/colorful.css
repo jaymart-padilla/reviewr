@@ -2,8 +2,8 @@
  * Boring Mode off (the default): the colorful design. Everything it changes goes in this file.
  * Colors come from the homepage's --book-* set, which already changes between light and dark.
  *
- * Demo: the page design only applies to pages containing the "colorful-workspaces" class. The check sits on <html>
- * so that menus and dialogs, which render outside the page, get the colors too.
+ * Demo: the page design only applies to pages containing the "colorful-workspaces" or "colorful-auth" class. The check
+ * sits on <html> so that menus and dialogs, which render outside the page, get the colors too.
  */
 
 /* Every page: the theme button and the palette icon in its menu are gold, so the color shows that Boring Mode is off.
@@ -13,7 +13,7 @@ html[data-boring='off'] .colorful-icon * {
   color: oklch(from var(--book-accent) calc(l * 0.94) calc(c * 1.6) h);
 }
 
-html[data-boring='off']:has(.colorful-workspaces) {
+html[data-boring='off']:has(:is(.colorful-workspaces, .colorful-auth)) {
   --background: var(--book-canvas);
   --foreground: var(--book-ink);
   --card: var(--book-page);
@@ -41,7 +41,7 @@ html[data-boring='off']:has(.colorful-workspaces) {
   --sidebar-ring: var(--book-gold);
 }
 
-html[data-boring='off'].dark:has(.colorful-workspaces) {
+html[data-boring='off'].dark:has(:is(.colorful-workspaces, .colorful-auth)) {
   --primary: var(--book-gold);
   --primary-foreground: var(--book-cover);
   --destructive: oklch(0.82 0.1 22);
@@ -75,7 +75,7 @@ html[data-boring='off']:has(.colorful-workspaces) [data-slot='dropdown-menu-cont
 }
 
 /* The usual hover fade makes the button text hard to read in these colors. */
-html[data-boring='off']:has(.colorful-workspaces)
+html[data-boring='off']:has(:is(.colorful-workspaces, .colorful-auth))
   :is([data-slot='button'], [data-slot='alert-dialog-action']).bg-primary:hover {
   background-color: color-mix(in oklab, var(--primary) 92%, transparent);
 }
@@ -212,4 +212,35 @@ html[data-boring='off']:has(.colorful-workspaces) .prose {
   --tw-prose-quote-borders: var(--border);
   --tw-prose-th-borders: var(--border);
   --tw-prose-td-borders: var(--border);
+}
+
+/* The sign-in and account pages: one book page with a green header, like the auth emails (supabase/templates). */
+html[data-boring='off'] .colorful-auth {
+  /* The hover color of "Return to the book" is normally too faint here. */
+  --book-leaf: var(--muted-foreground);
+  background: var(--background) url('/textures/reviewr-library.svg');
+}
+html[data-boring='off'] .colorful-auth [data-slot='card'] {
+  padding-top: 0;
+  border-radius: 4px 12px 12px 4px;
+  box-shadow:
+    0 0 0 1px var(--border),
+    3px 3px 0 var(--card),
+    4px 4px 0 var(--border),
+    6px 6px 0 var(--card),
+    7px 7px 0 var(--border),
+    11px 11px 0 var(--book-cover),
+    14px 18px 28px rgb(0 0 0 / 18%);
+}
+html[data-boring='off'] .colorful-auth [data-slot='card-header'] {
+  --muted-foreground: color-mix(in oklch, var(--book-gold), white 45%);
+  padding-block: var(--card-spacing);
+  color: var(--book-gold);
+  background-color: var(--book-cover);
+  border-bottom: 3px solid var(--book-gold);
+  border-radius: 0;
+}
+/* The form errors use a fixed red, too faint on this page. */
+html[data-boring='off'] .colorful-auth .text-red-500 {
+  color: var(--destructive);
 }
