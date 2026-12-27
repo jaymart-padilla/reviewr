@@ -27,11 +27,14 @@ If one of these rules is broken, the steps below will miss something.
   - `components/theme/boring-mode-item.tsx`: on `<Palette>`
 - Styles: the `.colorful-icon` rule in `colorful.css`, with its comment
 
-**`/workspaces` (demo)**
+**`/workspaces` and the inside of a workspace (demo)**
 
 - Class: `colorful-workspaces`
   - `app/(protected)/workspaces/page.tsx`: on `<SidebarProvider>`
-- Styles: every rule in `colorful.css` that contains `.colorful-workspaces`, with its comment
+  - `app/(protected)/workspaces/[id]/page.tsx`: on `<SidebarProvider>`
+- Class: `colorful-chat`
+  - `app/(protected)/workspaces/components/chat/workspace-chat.tsx`: on the outermost `<div>`
+- Styles: every rule in `colorful.css` that contains `.colorful-workspaces` or `.colorful-chat`, with its comment
 - Also remove the "Demo" paragraph at the top of `colorful.css`
 
 To undo one of these and keep Boring Mode, remove its class and styles, then its entry here.

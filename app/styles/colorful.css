@@ -48,13 +48,25 @@ html[data-boring='off'].dark:has(.colorful-workspaces) {
   --sidebar: color-mix(in oklch, var(--book-cover), var(--book-canvas) 50%);
 }
 
-/* Gold actions on the green sidebar. */
+/* Gold actions and light text on the green sidebar. */
 html[data-boring='off']:has(.colorful-workspaces) [data-slot='sidebar'] {
+  --foreground: var(--sidebar-foreground);
+  --card-foreground: var(--sidebar-foreground);
+  --muted: var(--sidebar-accent);
+  --muted-foreground: color-mix(in oklch, var(--sidebar-foreground), var(--sidebar) 10%);
+  --accent: var(--sidebar-accent);
+  --accent-foreground: var(--sidebar-foreground);
+  --destructive: oklch(0.82 0.1 22);
   --primary: var(--book-gold);
   --primary-foreground: var(--book-cover);
   --border: var(--sidebar-border);
   --ring: var(--sidebar-ring);
   --book-accent: var(--book-gold);
+}
+
+/* The budget bar is a fixed black or white. Its amber and red warning colors stay. */
+html[data-boring='off']:has(.colorful-workspaces) [data-slot='progress-indicator'].bg-black {
+  background-color: var(--primary);
 }
 
 /* Menus are normally see-through, which looks murky over the dark books. */
@@ -64,8 +76,7 @@ html[data-boring='off']:has(.colorful-workspaces) [data-slot='dropdown-menu-cont
 
 /* The usual hover fade makes the button text hard to read in these colors. */
 html[data-boring='off']:has(.colorful-workspaces)
-  [data-slot='dialog-content']
-  [data-slot='button'].bg-primary:hover {
+  :is([data-slot='button'], [data-slot='alert-dialog-action']).bg-primary:hover {
   background-color: color-mix(in oklab, var(--primary) 92%, transparent);
 }
 
@@ -78,7 +89,7 @@ html[data-boring='off'] .colorful-workspaces header h1 {
   color: var(--foreground);
 }
 html[data-boring='off'] .colorful-workspaces header p,
-html[data-boring='off'] .colorful-workspaces [data-slot='sidebar-inset'] h2,
+html[data-boring='off'] .colorful-workspaces [data-slot='sidebar-inset'] h2:not(.prose h2),
 html[data-boring='off']
   .colorful-workspaces
   [data-slot='sidebar-inset']
@@ -146,4 +157,59 @@ html[data-boring='off']
   [data-slot='dialog-trigger'] {
   border-radius: 4px 10px 10px 4px;
   box-shadow: none;
+}
+
+/* Inside a workspace, the chat is an open book: a page, its edges, and the green cover on both sides. */
+html[data-boring='off'] .colorful-chat {
+  --background: var(--book-page);
+  --foreground: color-mix(in oklch, var(--book-ink), black 60%);
+  --muted: color-mix(in oklab, var(--book-line), var(--book-page) 50%);
+  --primary-foreground: color-mix(in oklch, var(--book-gold), white 45%);
+  box-shadow:
+    0 0 0 1px var(--border),
+    3px 0 0 var(--book-page),
+    -3px 0 0 var(--book-page),
+    4px 0 0 var(--border),
+    -4px 0 0 var(--border),
+    6px 0 0 var(--book-page),
+    -6px 0 0 var(--book-page),
+    7px 0 0 var(--border),
+    -7px 0 0 var(--border),
+    11px 0 0 var(--book-cover),
+    -11px 0 0 var(--book-cover),
+    0 0 28px rgb(0 0 0 / 18%);
+}
+html[data-boring='off'].dark .colorful-chat {
+  --foreground: color-mix(in oklch, var(--book-ink), white 60%);
+  --muted: color-mix(in oklab, var(--book-line), var(--book-page) 65%);
+  --primary: color-mix(in oklch, var(--book-cover), var(--book-gold) 14%);
+}
+/* The answer side of a flashcard: green would not stand out from the dark page. */
+html[data-boring='off'].dark .colorful-chat .bg-primary\/20 {
+  background-color: color-mix(in oklab, var(--book-gold) 20%, transparent);
+}
+/* The correct-answer mark is a fixed green, too dark for this page. */
+html[data-boring='off'].dark .colorful-chat .text-emerald-600 {
+  color: var(--color-emerald-500);
+}
+/* A failed message is faded, which makes its text hard to read in these colors. */
+html[data-boring='off'] .colorful-chat .bg-primary.opacity-60 {
+  opacity: 0.85;
+}
+
+/* AI messages and opened documents use the typography plugin, which has its own greys. */
+html[data-boring='off']:has(.colorful-workspaces) .prose {
+  --tw-prose-body: var(--foreground);
+  --tw-prose-headings: var(--foreground);
+  --tw-prose-links: var(--foreground);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-code: var(--foreground);
+  --tw-prose-quotes: var(--foreground);
+  --tw-prose-counters: var(--muted-foreground);
+  --tw-prose-bullets: var(--muted-foreground);
+  --tw-prose-captions: var(--muted-foreground);
+  --tw-prose-hr: var(--border);
+  --tw-prose-quote-borders: var(--border);
+  --tw-prose-th-borders: var(--border);
+  --tw-prose-td-borders: var(--border);
 }

@@ -45,6 +45,7 @@ export default async function WorkspacePage({ params }: WorkspacePageProps) {
 
   return (
     <SidebarProvider
+      className="colorful-workspaces"
       style={
         {
           '--sidebar-width': SIDEBAR_PROVIDER_WIDTH,
@@ -77,7 +78,7 @@ export default async function WorkspacePage({ params }: WorkspacePageProps) {
             </div>
           }
         >
-          <section className="mx-auto h-full w-full px-6 xl:max-w-6xl">
+          <section className="mx-auto h-full w-full px-6 xl:max-w-7xl">
             <WorkspaceClient workspace={workspace} />
           </section>
         </SidebarInsetContainer>

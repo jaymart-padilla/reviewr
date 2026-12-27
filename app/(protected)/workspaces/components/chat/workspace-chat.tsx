@@ -360,8 +360,8 @@ export function WorkspaceChat({ workspace }: { workspace: Tables<'workspaces'> }
   const activeState = selectedMode ? sessions[selectedMode] : null;
 
   return (
-    <div className="bg-background text-foreground flex h-full w-full flex-col antialiased">
-      <div className="border-border @container sticky top-0 z-20 flex items-center gap-1 border-b bg-inherit px-2 py-4">
+    <div className="colorful-chat bg-background text-foreground flex h-full w-full flex-col antialiased">
+      <div className="border-border @container sticky top-0 z-20 flex items-center gap-1 border-b bg-inherit px-2 py-4 xl:px-12">
         <div
           inert={!showTop}
           className={cn(
@@ -436,7 +436,7 @@ export function WorkspaceChat({ workspace }: { workspace: Tables<'workspaces'> }
         </AlertDialog>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-4">
+      <div className="flex-1 space-y-4 overflow-y-auto p-4 xl:px-14">
         {!selectedMode ? (
           <div className="text-muted-foreground text-center text-sm">
             Choose a mode above to start chatting.
@@ -473,7 +473,7 @@ export function WorkspaceChat({ workspace }: { workspace: Tables<'workspaces'> }
         )}
       </div>
 
-      <form onSubmit={handleSend} className="border-border flex w-full gap-2 border-t p-4">
+      <form onSubmit={handleSend} className="border-border flex w-full gap-2 border-t p-4 xl:px-14">
         <Textarea
           ref={chatInputRef}
           name="message"

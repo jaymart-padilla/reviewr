@@ -21,6 +21,7 @@ export default async function Page() {
 
   return (
     <SidebarProvider
+      className="colorful-workspaces"
       style={
         {
           '--sidebar-width': SIDEBAR_PROVIDER_WIDTH,
@@ -36,13 +37,13 @@ export default async function Page() {
         title={`Good day, ${user.name.split(' ')[0]}`}
         subtitle="I am personal AI study assistant"
       >
-        <section className="mx-auto max-w-4xl p-6 2xl:w-full 2xl:max-w-6xl 2xl:py-8">
+        <section className="mx-auto max-w-4xl p-6 2xl:w-full 2xl:max-w-7xl 2xl:py-8">
           <div className="mb-3 flex items-center justify-between 2xl:mb-7 2xl:justify-center">
             <h2 className="text-foreground/70 text-xs font-semibold tracking-widest uppercase">
               Your Workspaces
             </h2>
           </div>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 2xl:auto-rows-[minmax(12.5rem,auto)] 2xl:grid-cols-[repeat(auto-fit,20rem)] 2xl:justify-center 2xl:gap-7">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 2xl:auto-rows-[minmax(12.5rem,auto)] 2xl:grid-cols-[repeat(auto-fit,22rem)] 2xl:justify-center 2xl:gap-7">
             <NewWorkspaceCard />
             {workspaces.map((workspace) => (
               <WorkspaceCard workspace={workspace} key={workspace.id} />

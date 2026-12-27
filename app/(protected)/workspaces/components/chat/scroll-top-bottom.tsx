@@ -66,32 +66,35 @@ export function ScrollToTopBottom({
   if (!showTop && !showBottom) return null;
 
   return (
-    <div className="fixed top-1/2 right-1 z-10 flex -translate-y-1/2 flex-col gap-2 xl:right-12">
-      {showTop && (
-        <Button
-          size="icon"
-          variant="outline"
-          className="size-8 rounded-full shadow-sm"
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          aria-label="Scroll to top"
-        >
-          <ChevronUp />
-        </Button>
-      )}
+    // no height, so it does not make the chat longer
+    <div className="sticky bottom-1/2 z-10 h-0">
+      <div className="absolute right-2 flex -translate-y-1/2 flex-col gap-2 xl:right-3">
+        {showTop && (
+          <Button
+            size="icon"
+            variant="outline"
+            className="size-8 rounded-full shadow-sm"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Scroll to top"
+          >
+            <ChevronUp />
+          </Button>
+        )}
 
-      {showBottom && (
-        <Button
-          size="icon"
-          variant="outline"
-          className="size-8 rounded-full shadow-sm"
-          onClick={() =>
-            window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
-          }
-          aria-label="Scroll to bottom"
-        >
-          <ChevronDown />
-        </Button>
-      )}
+        {showBottom && (
+          <Button
+            size="icon"
+            variant="outline"
+            className="size-8 rounded-full shadow-sm"
+            onClick={() =>
+              window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
+            }
+            aria-label="Scroll to bottom"
+          >
+            <ChevronDown />
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
