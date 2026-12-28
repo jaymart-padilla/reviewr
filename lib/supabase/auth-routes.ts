@@ -1,31 +1,40 @@
 import { paths } from '@/lib/paths';
 
-export const PUBLIC_ROUTES: string[] = [
-  paths.home.url,
-  '/auth/confirm',
-  paths.auth.error.url,
+// addresses under PROTECTED_ROUTES that work without a signed-in user
+export const PROTECTED_ROUTE_EXCEPTIONS: string[] = [
   '/api/indexing', // authenticates with its own secret (INDEXING_CRON_SECRET), not a user session
 ];
-export const GUEST_ROUTES = [
+export const GUEST_ROUTES: string[] = [
   paths.auth.login.url,
   paths.auth.signup.url,
   paths.auth.forgotPassword.url,
 ];
+export const PROTECTED_ROUTES: string[] = [
+  paths.workspaces.url,
+  paths.auth.updatePassword.url,
+  '/api',
+];
 
-export function isPublicRoute(pathname: string) {
+export function isProtectedRouteException(pathname: string) {
   const normalizedPath = pathname.toLowerCase();
-  const normalizedPublicRoutes = PUBLIC_ROUTES.map((route) => route.toLowerCase());
+  const normalizedExceptions = PROTECTED_ROUTE_EXCEPTIONS.map((route) => route.toLowerCase());
 
-  if (normalizedPublicRoutes.includes(normalizedPath)) return true;
-
-  // if (normalizedPath.startsWith('/public/')) return true;
+  if (normalizedExceptions.includes(normalizedPath)) return true;
 
   return false;
 }
 
 export function isGuestRoute(pathname: string) {
   const normalizedPath = pathname.toLowerCase();
-  const normalizedPublicRoutes = GUEST_ROUTES.map((route) => route.toLowerCase());
+  const normalizedGuestRoutes = GUEST_ROUTES.map((route) => route.toLowerCase());
 
-  return normalizedPublicRoutes.some((route) => normalizedPath.startsWith(route));
+  return normalizedGuestRoutes.some((route) => normalizedPath.startsWith(route));
+}
+
+export function isProtectedRoute(pathname: string) {
+  const normalizedPath = pathname.toLowerCase();
+
+  return PROTECTED_ROUTES.some(
+    (route) => normalizedPath === route || normalizedPath.startsWith(`${route}/`)
+  );
 }

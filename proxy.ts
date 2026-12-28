@@ -1,7 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { updateSession } from '@/lib/supabase/middleware';
-import { isGuestRoute, isPublicRoute } from '@/lib/supabase/auth-routes';
+import {
+  isGuestRoute,
+  isProtectedRoute,
+  isProtectedRouteException,
+} from '@/lib/supabase/auth-routes';
 import { paths } from '@/lib/paths';
 
 /**
@@ -22,11 +26,6 @@ export async function proxy(request: NextRequest) {
   // refresh the session first, on every matched request
   const { supabaseResponse: response, claims } = await updateSession(request);
 
-  // all access routes - let all users pass through
-  if (isPublicRoute(pathname)) {
-    return response;
-  }
-
   // only guest routes
   if (isGuestRoute(pathname)) {
     if (!claims) return response;
@@ -37,8 +36,8 @@ export async function proxy(request: NextRequest) {
     );
   }
 
-  // everything else requires a session/authentication
-  if (claims) {
+  // signed-in users can go anywhere; signed-out users can go anywhere except protected routes | (unknown addresses show the 404 page)
+  if (claims || isProtectedRouteException(pathname) || !isProtectedRoute(pathname)) {
     return response;
   }
 
