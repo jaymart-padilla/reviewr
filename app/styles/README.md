@@ -1,7 +1,7 @@
 # Boring Mode
 
-- **On:** the plain shadcn greys. `boring.css` also turns the homepage grey.
-- **Off (default):** the colorful design in `colorful.css`. The homepage has its own green and gold. Pages the design does not cover yet stay grey.
+- **On:** the plain shadcn greys. `boring.css` also turns the homepage and the "page not found" screen grey.
+- **Off (default):** the colorful design in `colorful.css`. The homepage has its own green and gold, which the "page not found" screen (`app/not-found.tsx`) also uses. Pages the design does not cover yet stay grey.
 
 The setting is `data-boring` on `<html>`, which starts as `"off"`. It is saved in the browser under `boring-mode`.
 
@@ -57,11 +57,11 @@ Three rules (the colors, the dark colors and the button hover) serve both the wo
 
 To undo one of these and keep Boring Mode, remove its class and styles, then its entry here.
 
-The design also uses the homepage's `--book-*` colors and `/textures/reviewr-library.svg`. They belong to the homepage: never delete them when removing the design.
+The design also uses the homepage's `--book-*` colors and `/textures/reviewr-library.svg`. They belong to the homepage and the "page not found" screen: never delete them when removing the design.
 
 ## A. Remove the non-boring mode
 
-The app stays grey for everyone, homepage included.
+The app stays grey for everyone, homepage and "page not found" screen included.
 
 1. Remove the classes in the list above, then search the pages and components for `colorful-` in case one is missing from it. Delete the elements that are only for the colorful design, and remove the `colorful-` classes from the rest.
 2. Delete:
@@ -76,7 +76,7 @@ The app stays grey for everyone, homepage included.
 
 ## B. Undo everything
 
-The homepage goes back to green and gold. The theme menu (light, system, dark) keeps working.
+The homepage and the "page not found" screen go back to green and gold. The theme menu (light, system, dark) keeps working.
 
 1. Do steps 1 to 5 of A.
 2. Delete the `app/styles/` folder.
