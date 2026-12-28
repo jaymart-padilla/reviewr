@@ -28,7 +28,9 @@ export const getUser = cache(async (): Promise<UserProfile | null> => {
 
   const { data: profile } = await supabase.from('profiles').select('*').eq('id', user.id).single();
 
-  if (!profile) return null;
+  // signed in but no profile: logging in again can't fix it (almost never happens under normal circumstances: every account should have a
+  // profile, so its row is missing or the database failed to load it), so explain it on the error page instead
+  if (!profile) redirect(`${paths.auth.error.url}?error=Your profile could not be loaded`);
 
   return {
     ...profile,
@@ -38,6 +40,8 @@ export const getUser = cache(async (): Promise<UserProfile | null> => {
 
 export async function getRequiredUser(): Promise<UserProfile> {
   const user = await getUser();
-  if (!user) redirect(paths.auth.login.url);
+  // "expired" tells proxy.ts to show the login page even if the browser still has a valid-looking access token;
+  // without it, the two could redirect to each other in a loop.
+  if (!user) redirect(`${paths.auth.login.url}?expired=1`);
   return user;
 }

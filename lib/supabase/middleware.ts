@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { isGuestRoute } from '@/lib/supabase/auth-routes';
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -36,6 +37,14 @@ export async function updateSession(request: NextRequest) {
   // IMPORTANT: If you remove getClaims() and you use server-side rendering
   // with the Supabase client, your users may be randomly logged out.
   const { data, error } = await supabase.auth.getClaims();
+  let claims = error ? null : (data?.claims ?? null);
+
+  // The access token can still look valid after its session has ended (e.g. logged out on another device),
+  // so confirm with Supabase before treating the user as signed in and redirecting them away from a guest page.
+  if (claims && isGuestRoute(request.nextUrl.pathname)) {
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) claims = null;
+  }
 
   // IMPORTANT: You *must* return the supabaseResponse object as it is.
   // If you're creating a new response object with NextResponse.next() make sure to:
@@ -54,6 +63,6 @@ export async function updateSession(request: NextRequest) {
 
   return {
     supabaseResponse,
-    claims: error ? null : (data?.claims ?? null),
+    claims,
   };
 }

@@ -28,7 +28,7 @@ export async function proxy(request: NextRequest) {
 
   // only guest routes
   if (isGuestRoute(pathname)) {
-    if (!claims) return response;
+    if (!claims || request.nextUrl.searchParams.has('expired')) return response;
 
     return withSessionCookies(
       NextResponse.redirect(new URL(paths.workspaces.url, request.url)),
