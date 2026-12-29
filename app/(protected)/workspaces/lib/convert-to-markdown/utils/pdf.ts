@@ -22,6 +22,10 @@ import type { PDFDocumentProxy, PDFPageProxy, getDocument } from 'pdfjs-dist';
 import type { TextItem, TextMarkedContent } from 'pdfjs-dist/types/src/display/api';
 import { formatPageMarker } from '@/app/(protected)/workspaces/lib/markdown/markdown-core.mjs';
 import {
+  scriptMarkdown,
+  type ScriptKind,
+} from '@/app/(protected)/workspaces/lib/convert-to-markdown/utils/script-text';
+import {
   CONVERSION_ERROR_CODES as CODES,
   CONVERSION_PHASES as PHASES,
   ConversionError,
@@ -74,9 +78,14 @@ export const PDF_TO_MD_CONFIG = Object.freeze({
   streamJumpGapRatio: 0.6,
   duplicateRunRatio: 0.25, // same text drawn twice within this offset = fake-bold double strike
   letterSpacedMinLetters: 4, // "C H A P T E R" -> "CHAPTER"
-  superscriptPrefix: '^', // raised + smaller runs become "^2"
+  // smaller runs that are raised or lowered become super/subscripts ("10²³", "H₂O")
   superscriptRaiseRatio: 0.25,
+  subscriptDropRatio: 0.08,
   superscriptSizeRatio: 0.85,
+  scriptMinSizeRatio: 0.45, // smaller still = text beside a drop cap or a big title
+  scriptPattern: /^[\p{L}\p{N}+\-\u2212×*†‡,./()=]{1,16}$/u,
+  detachedSuperscriptMaxChars: 4, // after a space: "as ¹⁴C" yes, a "2023-24" label after a title no
+  scriptGapRatio: 0.2, // a script touches its base; a larger gap is a word space ("as ¹⁴C")
 
   // ---- reading order (recursive XY-cut with column validation)
   minGutterRatio: 0.9, // min whitespace gutter width (x body size) for a column split
@@ -807,7 +816,7 @@ function makeFragment(runs: Run[], lineId: number, cfg: PdfConfig): Fragment {
   // a run-in heading ("**Masked LM** Assuming ...") ends with regular text: not a bold line
   const lastWordRun = [...ordered].reverse().find((r) => /\p{L}/u.test(r.str));
   return {
-    text: cleanFragmentText(joinRuns(ordered, anchor, cfg), cfg),
+    text: cleanFragmentText(joinRuns(ordered, cfg), cfg),
     x0: Math.min(...runs.map((r) => r.x)),
     x1: Math.max(...runs.map((r) => r.x + r.w)),
     y: anchor.y,
@@ -821,36 +830,65 @@ function makeFragment(runs: Run[], lineId: number, cfg: PdfConfig): Fragment {
   };
 }
 
-function joinRuns(runs: Run[], anchor: Run, cfg: PdfConfig): string {
+function joinRuns(runs: Run[], cfg: PdfConfig): string {
   let text = '';
   let prev: Run | null = null;
+  let prevKind: ScriptKind | null = null;
+  let script = ''; // the script being collected: "2n+1" can arrive as several runs
+  let beforeScript = '';
+  // the text a script belongs to: the last regular run, or the largest one when the script comes first (¹⁴C)
+  let base = runs[0];
+  for (const run of runs) if (run.size > base.size) base = run;
+
   for (const run of runs) {
-    let str = run.str;
-    if (isSuperscript(run, anchor, cfg) && /^[\p{L}\p{N}+\-\u2212*†‡,]{1,4}$/u.test(str.trim())) {
-      str = cfg.superscriptPrefix + str.trim();
-    }
+    const found = scriptKind(run, base, cfg);
+    const str = found ? compactScript(run.str) : run.str;
+    let space = '';
     if (prev) {
       const gap = run.rtl ? prev.x - (run.x + run.w) : run.x - (prev.x + prev.w);
+      const minGap = found ? cfg.scriptGapRatio : cfg.spaceGapRatio;
       const needsSpace =
         !/\s$/.test(text) &&
         !/^\s/.test(str) &&
-        gap > cfg.spaceGapRatio * Math.min(prev.size, run.size) &&
+        gap > minGap * Math.min(prev.size, run.size) &&
         !(
           cfg.noSpaceBeforePattern.test(str) &&
           gap < cfg.punctuationGapRatio * Math.max(prev.size, run.size)
         );
-      if (needsSpace && !str.startsWith(cfg.superscriptPrefix)) text += ' ';
+      if (needsSpace) space = ' ';
     }
-    text += str;
+    const isDetached = space !== '' || /^$|\s$/.test(text);
+    const isLabel = isDetached && (found === 'sub' || str.length > cfg.detachedSuperscriptMaxChars);
+    if (found && !isLabel) {
+      if (found !== prevKind || space) {
+        beforeScript = text + space;
+        script = '';
+      }
+      script += str;
+      text = beforeScript + scriptMarkdown(script, found, beforeScript);
+      prevKind = found;
+    } else {
+      text += space + run.str;
+      prevKind = null;
+      base = run;
+    }
     prev = run;
   }
   return text;
 }
 
-const isSuperscript = (run: Run, anchor: Run, cfg: PdfConfig) =>
-  run !== anchor &&
-  run.size < anchor.size * cfg.superscriptSizeRatio &&
-  run.y - anchor.y > anchor.size * cfg.superscriptRaiseRatio;
+/** "n − 1" -> "n−1" */
+const compactScript = (text: string) => text.trim().replace(/\s*([+\-\u2212×=,])\s*/g, '$1');
+
+/** Super/subscript = smaller than the text it belongs to, and raised or lowered. */
+function scriptKind(run: Run, base: Run, cfg: PdfConfig): ScriptKind | null {
+  const sizeRatio = run.size / base.size;
+  if (sizeRatio >= cfg.superscriptSizeRatio || sizeRatio < cfg.scriptMinSizeRatio) return null;
+  if (!cfg.scriptPattern.test(compactScript(run.str))) return null;
+  const raise = (run.y - base.y) / base.size;
+  if (raise > cfg.superscriptRaiseRatio) return 'sup';
+  return raise < -cfg.subscriptDropRatio ? 'sub' : null;
+}
 
 /** PDF-specific text repairs inside one fragment (generic unicode/whitespace is left to the normalizer). */
 function cleanFragmentText(text: string, cfg: PdfConfig): string {
@@ -964,6 +1002,7 @@ function groupFragmentsByLine(fragments: Fragment[]): LineGroup[] {
 
 const marginalKey = (text: string) =>
   text
+    .normalize('NFKC') // ¹² -> 12
     .toLowerCase()
     .replace(/\d+/g, '#')
     .replace(/\b[ivx]{1,6}\b(?=\s*$)/g, '#') // roman page numbers at the end

@@ -30,6 +30,7 @@ import {
   type XmlNode,
   type XmlParent,
 } from '@/app/(protected)/workspaces/lib/convert-to-markdown/utils/ooxml';
+import { scriptText } from '@/app/(protected)/workspaces/lib/convert-to-markdown/utils/script-text';
 
 export const MD_CONSTANTS = Object.freeze({
   BULLET: '-',
@@ -56,45 +57,8 @@ export const MD_CONSTANTS = Object.freeze({
   MAX_PARAGRAPH_CHARS: 12288,
   /** A split never leaves a piece shorter than this share of MAX_PARAGRAPH_CHARS (unless the text has no space). */
   MIN_PARAGRAPH_PIECE_SHARE: 0.5,
-  SUPERSCRIPT_MAP: Object.freeze<Record<string, string>>({
-    0: '⁰',
-    1: '¹',
-    2: '²',
-    3: '³',
-    4: '⁴',
-    5: '⁵',
-    6: '⁶',
-    7: '⁷',
-    8: '⁸',
-    9: '⁹',
-    '+': '⁺',
-    '-': '⁻',
-    '\u2212': '⁻',
-    '=': '⁼',
-    '(': '⁽',
-    ')': '⁾',
-    n: 'ⁿ',
-    i: 'ⁱ',
-  }),
-  SUBSCRIPT_MAP: Object.freeze<Record<string, string>>({
-    0: '₀',
-    1: '₁',
-    2: '₂',
-    3: '₃',
-    4: '₄',
-    5: '₅',
-    6: '₆',
-    7: '₇',
-    8: '₈',
-    9: '₉',
-    '+': '₊',
-    '-': '₋',
-    '\u2212': '₋',
-    '=': '₌',
-    '(': '₍',
-    ')': '₎',
-  }),
-  ORDINAL_SUFFIX: /^(?:st|nd|rd|th|er|re|e|o|a|ª|º)$/i,
+  // not e, o or a: they would turn the power 2ᵃ into 2a
+  ORDINAL_SUFFIX: /^(?:st|nd|rd|th|er|re|ª|º)$/i,
   MATH: Object.freeze({ inline: ['$', '$'], display: ['$$', '$$'] }),
   MATH_SENTINELS: /\uE000([^\uE001]*)\uE001|\uE002([^\uE003]*)\uE003/g,
   CHECKBOX: Object.freeze({ checked: '[x]', unchecked: '[ ]' }),
@@ -319,14 +283,6 @@ function pushText(atoms: Atom[], text: string, marks: number, href: string | nul
   }
 }
 
-function scriptText(text: string, map: Readonly<Record<string, string>>, caret: string): string {
-  const t = text.trim();
-  if (!t) return '';
-  const chars = [...t];
-  if (chars.every((ch) => map[ch])) return chars.map((ch) => map[ch]).join('');
-  return /^(?:[\p{L}\p{N}]+|[-+\u2212]?\d+)$/u.test(t) ? `${caret}${t}` : `${caret}(${t})`;
-}
-
 function lastChar(atoms: Atom[]): string {
   for (let i = atoms.length - 1; i >= 0; i--) if (atoms[i].text) return atoms[i].text.slice(-1);
   return '';
@@ -379,14 +335,7 @@ function collectInline(
         if (name === 'sup' && C.ORDINAL_SUFFIX.test(text.trim()) && /\d/.test(lastChar(atoms))) {
           pushText(atoms, text.trim(), marks, href);
         } else {
-          pushText(
-            atoms,
-            name === 'sup'
-              ? scriptText(text, C.SUPERSCRIPT_MAP, '^')
-              : scriptText(text, C.SUBSCRIPT_MAP, '_'),
-            marks,
-            href
-          );
+          pushText(atoms, scriptText(text, name), marks, href);
         }
         break;
       }

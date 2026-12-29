@@ -31,6 +31,7 @@ import {
   truncateExample,
   type ConverterRunOptions,
 } from '@/app/(protected)/workspaces/lib/convert-to-markdown/contract';
+import { ommlToLatex } from '@/app/(protected)/workspaces/lib/convert-to-markdown/utils/docx-prepass';
 import {
   child,
   childElements,
@@ -42,6 +43,10 @@ import {
   type XmlElement,
   type XmlParent,
 } from '@/app/(protected)/workspaces/lib/convert-to-markdown/utils/ooxml';
+import {
+  scriptMarkdown,
+  type ScriptKind,
+} from '@/app/(protected)/workspaces/lib/convert-to-markdown/utils/script-text';
 
 /* =============================== tunables =============================== */
 
@@ -828,21 +833,27 @@ function textBodyBlocks(txBody: XmlElement | null, chain: StyleChain): Block[] {
 
 /** Visible text of one a:p split on line breaks; empty/whitespace-only lines removed. */
 function paragraphLines(p: XmlParent): string[] {
-  let text = '';
+  // PowerPoint often splits one exponent into several runs: neighbours of the same kind are joined first
+  const parts: { text: string; script: ScriptKind | null }[] = [];
+  const add = (text: string, script: ScriptKind | null = null) => {
+    const last = parts.at(-1);
+    if (last?.script === script) last.text += text;
+    else parts.push({ text, script });
+  };
   const visit = (el: XmlParent) => {
     for (const c of childElements(el)) {
       switch (c.name) {
         case 'a:r':
-          text += runText(c);
+          add(runText(c), runScript(c));
           break;
         case 'a:fld':
-          text += textOf(child(c, 'a:t'));
+          add(textOf(child(c, 'a:t')));
           break;
         case 'a:br':
-          text += '\n';
+          add('\n');
           break;
         case 'a14:m':
-          text += mathText(c);
+          add(mathText(c));
           break;
         case 'mc:AlternateContent':
           for (const alt of chooseAlternateContent(c)) visit({ children: [alt] });
@@ -853,6 +864,15 @@ function paragraphLines(p: XmlParent): string[] {
     }
   };
   visit(p);
+
+  let text = '';
+  for (const part of parts) {
+    const { script } = part;
+    // only the text itself is converted: spaces around it stay
+    text += script
+      ? part.text.replace(part.text.trim(), (t) => scriptMarkdown(t, script, text))
+      : part.text;
+  }
   return text
     .replace(/\r\n?/g, '\n')
     .split('\n')
@@ -862,6 +882,14 @@ function paragraphLines(p: XmlParent): string[] {
 
 const textOf = (el: XmlElement | null) =>
   el ? el.children.map((c) => (typeof c === 'string' ? c : '')).join('') : '';
+
+/** a:rPr@baseline: above 0 = superscript, below 0 = subscript. */
+function runScript(r: XmlElement): ScriptKind | null {
+  const baseline = parseFloat(child(r, 'a:rPr')?.attrs.baseline ?? '');
+  if (baseline > 0) return 'sup';
+  if (baseline < 0) return 'sub';
+  return null;
+}
 
 /** Run text with legacy dingbat fonts (Symbol/Wingdings, incl. PUA U+F0xx) mapped to Unicode. */
 function runText(r: XmlElement): string {
@@ -886,8 +914,13 @@ function runText(r: XmlElement): string {
   return out;
 }
 
-/** OMML: linear text of all m:t in document order (structure such as fractions is not reconstructed). */
-const mathText = (m: XmlElement) => findAll(m, 'm:t').map(textOf).join('');
+/** Equation as LaTeX, written like the DOCX converter does: $inline$ or $$on its own line$$. */
+function mathText(m: XmlElement): string {
+  const tex = ommlToLatex(m);
+  if (!tex) return '';
+  const delimiter = child(m, 'm:oMathPara') ? '$$' : '$';
+  return `${delimiter}${tex}${delimiter}`;
+}
 
 /* ------------------------------ graphic frames ------------------------------ */
 
