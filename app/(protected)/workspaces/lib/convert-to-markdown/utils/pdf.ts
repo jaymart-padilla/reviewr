@@ -2,13 +2,14 @@
  * Converts extractable PDF text into Markdown with page markers; images are omitted and no OCR is performed.
  *
  * - pdfToMarkdown / readPage: validates input, enforces page/token limits, and reads text, fonts, and positions.
+ * - readBars / rebuildFractions: writes stacked fractions and roots on one line ("(1/2)mv²", "√(x + 1)").
  * - convertPages / orderIntoRows: reconstructs lines and column reading order, removing detected repeated
  *   headers, footers, and page numbers.
  * - buildBlocks / finalizeTable: infers headings, paragraphs, nested lists, and tables from layout;
  *   unclear table layouts become plain lines.
  * - joinLines / joinHyphenationAcrossPages: rejoins wrapped text and words split by typesetting hyphens.
  * - renderPage / conversionWarnings: writes Markdown with <!-- page:N --> markers and warns about
- *   textless pages and removed headers/footers.
+ *   textless pages, removed headers/footers, and equations that may be misread.
  *
  * PDF.js is supplied by the caller, which handles worker setup. Generic cleanup runs afterward
  * through the shared normalizeMarkdown().
@@ -18,7 +19,7 @@
 // imports the LEGACY build 'pdfjs-dist/legacy/build/pdf.mjs' (pdfjs-dist@6.3.289) and sets up its worker
 // (the conversion Web Worker uses explicit fake-worker mode: globalThis.pdfjsWorker = the imported
 // pdf.worker.min.mjs, see worker.ts). Node needs no worker setup.
-import type { PDFDocumentProxy, PDFPageProxy, getDocument } from 'pdfjs-dist';
+import type { OPS, PDFDocumentProxy, PDFPageProxy, Util, getDocument } from 'pdfjs-dist';
 import type { TextItem, TextMarkedContent } from 'pdfjs-dist/types/src/display/api';
 import { formatPageMarker } from '@/app/(protected)/workspaces/lib/markdown/markdown-core.mjs';
 import {
@@ -79,13 +80,65 @@ export const PDF_TO_MD_CONFIG = Object.freeze({
   duplicateRunRatio: 0.25, // same text drawn twice within this offset = fake-bold double strike
   letterSpacedMinLetters: 4, // "C H A P T E R" -> "CHAPTER"
   // smaller runs that are raised or lowered become super/subscripts ("10²³", "H₂O")
-  superscriptRaiseRatio: 0.25,
+  superscriptRaiseRatio: 0.2, // Chrome raises them by 0.25, small ones by 0.21
   subscriptDropRatio: 0.08,
   superscriptSizeRatio: 0.85,
   scriptMinSizeRatio: 0.45, // smaller still = text beside a drop cap or a big title
-  scriptPattern: /^[\p{L}\p{N}+\-\u2212×*†‡,./()=]{1,16}$/u,
+  scriptPattern: /^[\p{L}\p{N}+\-\u2212×·⋅*†‡,./()=]{1,16}$/u,
+  detachedScriptMinSizeRatio: 0.52, // after a space, smaller text is a label centred beside a big title
   detachedSuperscriptMaxChars: 4, // after a space: "as ¹⁴C" yes, a "2023-24" label after a title no
   scriptGapRatio: 0.2, // a script touches its base; a larger gap is a word space ("as ¹⁴C")
+
+  // ---- stacked equations (ratios are relative to the font size of the text, except for the √ sign)
+  barMaxHeight: 1.6, // pt; thicker or shorter shapes are not fraction bars or root tops
+  barMinWidth: 2.5, // pt
+  barMinWidthRatio: 2, // x its height
+  maxBars: 5000, // a page with more lines is a drawing
+  barHeightWeight: 0.01, // decides the order of bars whose lengths differ by a rounding error
+  barMinOverlap: 0.5, // pt; text that only touches the end of a bar doesn't belong to it
+  barOverhang: 1.5, // pt; text of a fraction or root may stick out of its bar by this much
+  cellBorderMaxGap: 0.5, // pt
+  // KaTeX draws √ as a shape that runs far off the page; without the sign, formulas near it can't be read
+  drawnRootMinWidthRatio: 2, // x page width
+  drawnRootMargin: 20, // pt
+  partSearchRatio: 3, // text further from the bar is ignored
+  // [min, max] distance between a bar and the baseline of its text
+  numeratorRiseRange: [0.17, 1.5], // an underline is closer to its text
+  denominatorDropRange: [0.5, 1.6], // a line through the text (crossed out) is closer
+  rootDropRange: [0.4, 2.3], // √x is closer to its line than a denominator, √(a/b) further away
+  looseBarDropRatio: 0.8, // another bar this close below the lower text...
+  looseBarRiseRatio: 1.5, // ...or above the baseline of the upper text
+  stackedScriptRatio: 0.75, // max distance of a super/subscript to the baseline of its part
+  stackedMaxGapRatio: 1, // a wider gap separates columns
+  subscriptMaxDropRatio: 0.5, // a small character further below a text belongs to the next line
+  scriptTouchRatio: 0.3, // max gap between a super/subscript and its text
+  maxStretchedSpaceRatio: 0.6, // pdf.js counts a gap up to this wide as part of the text before it
+  fractionMaxSlackRatio: 0.6, // the widest part fills the bar except for this much...
+  fractionCenterRatio: 0.3, // ...and all parts are centred on it
+  fractionSideGapRatio: 1.5, // text next to the bar
+  dataSideGapRatio: 0.3, // years, times, prices and scores need text this close, or an operator: "½mv²"
+  fractionSideRiseRatio: 0.15, // its baseline is at most this far above the bar...
+  fractionSideDropRatio: 0.6, // ...or this far below it
+  fractionAxisRatio: 0.25, // a bar sits this far above the baseline of its line
+  exponentRaiseRatio: 0.4, // where an exponent normally sits
+  exponentMaxRiseRatio: 1, // bar of a fraction that is an exponent
+  bracketExponentMaxRiseRatio: 1.6, // exponents after a bracket as tall as a fraction
+  // text between two brackets is the subscript of the upper one when it is this much closer to it
+  hangingSubscriptRatio: 0.8,
+  rootMaxGap: 2, // pt; the top line of a root starts where its √ sign ends
+  rootHangRatio: 0.1, // a LaTeX √ sign has its baseline at the top line
+  rootFirstBarMaxRatio: 2.5, // height of the first line above the baseline of a √ sign
+  rootMaxHeightRatio: 3.5, // height of the top line over a fraction
+  // a part that needs no parentheses of its own: "2a", "r²", "∂x^ν′", "(L/g)", "√(x)"
+  plainPartPattern: /^(?:[\p{L}\p{N}∂^_′]+|√?\([^()]*\))$/u,
+  wordPattern: /(?<!\p{L})(?!(?:sin|cos|tan|log|exp|lim)(?!\p{Script=Latin}))\p{Script=Latin}{3}/u,
+  // words ("Year 7", "Name:") next to a bar don't make it a fraction, "sin" and "dx" do
+  labelPattern:
+    /(?<!\p{L})(?!(?:sin|cos|tan|log|ln|exp|lim|d\p{L})(?!\p{L}))[\p{Script=Latin}\p{Script=Cyrillic}]{2}|[:：]$/u,
+  operatorPattern: /[=≈<>≤≥+\-−×·÷(√]/,
+  dataPattern: /\d{3}|\d[.:]\d/,
+  relationPattern: /[=≈<>≤≥+−×÷]/, // unlike "-" and "(", these are rare next to ordinary words
+  equationPattern: /[∑∏∫∮√]/,
 
   // ---- reading order (recursive XY-cut with column validation)
   minGutterRatio: 0.9, // min whitespace gutter width (x body size) for a column split
@@ -93,6 +146,8 @@ export const PDF_TO_MD_CONFIG = Object.freeze({
   minColumnWidthShare: 0.6, // ...unless it is a nearly empty column at least 60% as wide as a prose column
   proseFillRatio: 0.7, // a "prose" line fills >= 70% of its column width ...
   proseMinShare: 0.5, // ... for at least half of the lines on that side
+  columnMinOverlapRatio: 0.25, // fragments of two columns overlap at least this much, consecutive lines less
+  wordyMinWords: 4, // a line with this many words is part of a sentence, not a label
   streamSwitchRatio: 0.25, // content-stream order switching sides <= 25% of lines = column-wise layout
   streamMinSwitches: 3, // ...or at most 3 switches (a shared header row drawn before both columns)
   minSectionGapRatio: 0.9, // horizontal gap (x body size) that may override a column split
@@ -224,9 +279,11 @@ export const PDF_TO_MD_CONFIG = Object.freeze({
 
 type PdfConfig = typeof PDF_TO_MD_CONFIG;
 
-/** The injected pdf.js build (the LEGACY build 'pdfjs-dist/legacy/build/pdf.mjs'; only getDocument is used). */
+/** The parts used of the injected pdf.js build (the LEGACY build 'pdfjs-dist/legacy/build/pdf.mjs'). */
 export interface PdfjsModule {
   getDocument: typeof getDocument;
+  OPS: typeof OPS;
+  Util: typeof Util;
 }
 
 /**
@@ -256,6 +313,34 @@ interface Run {
   rtl: boolean;
   bold: boolean;
   symbolFont: boolean;
+  /** a fraction or root written on one line by rebuildFractions() */
+  rebuilt: boolean;
+  /** the space its numerator and denominator take on the page */
+  stack?: { top: number; bottom: number };
+}
+
+/** A thin horizontal line on the page: a fraction bar, the top of a root, an underline or a table border. */
+interface Bar {
+  x0: number;
+  x1: number;
+  y: number;
+  isReadable: boolean;
+}
+
+/** The text above or below a bar; y and size are those of its main text, without super/subscripts. */
+interface Part {
+  runs: Run[];
+  y: number;
+  size: number;
+}
+
+/** A fraction or root on one line, and the runs it was made of. */
+interface BuiltRun {
+  bar: Bar;
+  parts: Run[];
+  isCaption: boolean; // a word above or below the bar
+  isData: boolean; // years, times, prices or scores
+  isSure: boolean;
 }
 
 interface PageBox {
@@ -270,6 +355,7 @@ interface ReadPage {
   pageNumber: number;
   box: PageBox;
   runs: Run[];
+  hasEquations: boolean;
 }
 
 interface Line {
@@ -293,6 +379,11 @@ interface Fragment {
   idx: number;
   lineId: number;
   firstRun: Run;
+  /** contains a rebuilt fraction or root */
+  hasFraction: boolean;
+  /** top and bottom, including the numerators and denominators of an equation without words */
+  stackTop: number;
+  stackBottom: number;
 }
 
 interface Bounds {
@@ -446,7 +537,7 @@ export async function pdfToMarkdown(
     const budget = createBudgetGuard(options);
     const pages: ReadPage[] = [];
     for (let n = 1; n <= doc.numPages; n++) {
-      pages.push(await readPageAt(doc, n, cfg));
+      pages.push(await readPageAt(doc, n, pdfjs, cfg));
       onProgress?.({ phase: PHASES.READING, done: n, total: doc.numPages });
       budget.add(pageText(pages[n - 1]));
       if (n === cfg.noTextLeadingPages && n < doc.numPages && pages.every(isTextless)) {
@@ -467,7 +558,13 @@ export async function pdfToMarkdown(
     return {
       markdown: result.markdown,
       pageCount: doc.numPages,
-      warnings: conversionWarnings(result.textlessPages, result.marginals, doc.numPages, cfg),
+      warnings: conversionWarnings(
+        result.textlessPages,
+        result.marginals,
+        result.equationPages,
+        doc.numPages,
+        cfg
+      ),
     };
   } finally {
     await loadingTask.destroy();
@@ -480,11 +577,12 @@ export const pdfToMarkdownDetailed = pdfToMarkdown;
 async function readPageAt(
   doc: PDFDocumentProxy,
   pageNumber: number,
+  pdfjs: PdfjsModule,
   cfg: PdfConfig
 ): Promise<ReadPage> {
   try {
     const page = await doc.getPage(pageNumber);
-    const result = await readPage(page, pageNumber, cfg);
+    const result = await readPage(page, pageNumber, pdfjs, cfg);
     page.cleanup();
     return result;
   } catch (err) {
@@ -533,6 +631,7 @@ export function samplePageNumbers(after: number, last: number, count: number): n
 function conversionWarnings(
   textless: number[],
   marginals: MarginalsRemoved,
+  equationPages: number[],
   pageCount: number,
   cfg: PdfConfig
 ): string[] {
@@ -551,6 +650,11 @@ function conversionWarnings(
       `Repeated headers/footers and page numbers were left out on ${pages.length} of ${pageCount} page(s)${quoted}.`
     );
   }
+  if (equationPages.length) {
+    warnings.push(
+      `Complex equations may be misread. Compare your study material with the original on page(s) ${formatPageList(equationPages, cfg.warningPageListMaxItems)}.`
+    );
+  }
   return warnings;
 }
 
@@ -566,16 +670,25 @@ const formatPageList = (pages: number[], max: number) =>
 
 /* ============================== page reading ============================ */
 
-async function readPage(page: PDFPageProxy, pageNumber: number, cfg: PdfConfig): Promise<ReadPage> {
+async function readPage(
+  page: PDFPageProxy,
+  pageNumber: number,
+  pdfjs: PdfjsModule,
+  cfg: PdfConfig
+): Promise<ReadPage> {
   const textContent = await page.getTextContent();
   const fontNames = await readFontNames(page, textContent.items);
   const rawRuns = toRuns(textContent.items, fontNames, cfg);
   const angle = dominantAngle(rawRuns, cfg);
-  const runs = rawRuns
+  const textRuns = rawRuns
     .filter((r) => angleDistance(r.angle, angle) <= cfg.axisToleranceDeg)
     .map((r) => toCanonicalFrame(r, angle));
   const box = canonicalPageBox(page.view, angle);
-  return { pageNumber, box, runs };
+  // bars are read in the page's own frame, so equations on sideways pages are left alone
+  const bars = angle === 0 && textRuns.length ? await readBars(page, pdfjs, cfg) : [];
+  const { runs, hasUnread } = rebuildFractions(textRuns, bars, cfg);
+  const hasEquations = hasUnread || runs.some((r) => r.rebuilt || cfg.equationPattern.test(r.str));
+  return { pageNumber, box, runs, hasEquations };
 }
 
 async function readFontNames(
@@ -629,10 +742,500 @@ function toRuns(
       rtl: item.dir === 'rtl',
       bold: cfg.boldFontPattern.test(fontName),
       symbolFont,
+      rebuilt: false,
     });
   });
   return runs;
 }
+
+async function readBars(
+  page: PDFPageProxy,
+  { OPS, Util }: PdfjsModule,
+  cfg: PdfConfig
+): Promise<Bar[]> {
+  const { fnArray, argsArray } = await page.getOperatorList(); // already loaded by readFontNames
+  const bars: Bar[] = [];
+  const drawnRoots: number[][] = [];
+  const saved: number[][] = [];
+  let matrix = [1, 0, 0, 1, 0, 0];
+  fnArray.forEach((fn, i) => {
+    const args = argsArray[i];
+    let shape: ArrayLike<number> | null = null;
+    switch (fn) {
+      case OPS.save:
+        saved.push(matrix);
+        break;
+      case OPS.paintFormXObjectBegin:
+        saved.push(matrix);
+        if (args[0]) matrix = Util.transform(matrix, args[0]);
+        break;
+      case OPS.restore:
+      case OPS.paintFormXObjectEnd:
+        matrix = saved.pop() ?? matrix;
+        break;
+      case OPS.transform:
+        matrix = Util.transform(matrix, args);
+        break;
+      case OPS.constructPath:
+        if (args[0] !== OPS.endPath) shape = args[2]; // bounding box; endPath draws nothing (clipping)
+        break;
+      case OPS.paintSolidColorImageMask: // older LaTeX draws its bars as one-pixel images
+        shape = [0, 0, 1, 1];
+        break;
+    }
+    if (!shape) return;
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    Util.axialAlignedBoundingBox(shape, matrix, box);
+    const [x0, y0, x1, y1] = box;
+    const height = y1 - y0;
+    const pageWidth = page.view[2] - page.view[0];
+    if (
+      height > cfg.barMaxHeight &&
+      x0 > page.view[0] &&
+      x1 - x0 > cfg.drawnRootMinWidthRatio * pageWidth
+    )
+      drawnRoots.push(box);
+    const minWidth = Math.max(cfg.barMinWidth, cfg.barMinWidthRatio * height);
+    if (height <= cfg.barMaxHeight && x1 - x0 >= minWidth)
+      bars.push({ x0, x1, y: (y0 + y1) / 2, isReadable: true });
+  });
+  const margin = cfg.drawnRootMargin;
+  for (const bar of bars) {
+    bar.isReadable = !drawnRoots.some(
+      ([x0, y0, , y1]) =>
+        x0 > bar.x0 - margin && x0 < bar.x1 && bar.y > y0 - margin && bar.y < y1 + margin
+    );
+  }
+  return bars;
+}
+
+/**
+ * Writes stacked fractions and roots on one line, so their parts are not read as separate lines. Anything unclear is
+ * left as it is: a scrambled formula is easier to notice than a wrong one.
+ * Input: "1" above a bar and "2" below it, between "K =" and "mv²"
+ * Output: "(1/2)" between "K =" and "mv²"
+ */
+function rebuildFractions(textRuns: Run[], bars: Bar[], cfg: PdfConfig) {
+  if (bars.length > cfg.maxBars) return { runs: textRuns, hasUnread: false };
+  let runs = splitAfterRootSigns(textRuns, bars, cfg);
+  const roots = findRoots(runs, bars, cfg);
+  const built = new Map<Run, BuiltRun>();
+  // shortest first: the fractions inside a fraction or root are finished before the outer one. Word draws a root
+  // as long as the fraction in it, so between (nearly) equal bars the height decides: the lower one goes first.
+  const order = (bar: Bar) => bar.x1 - bar.x0 + bar.y * cfg.barHeightWeight;
+  const open = new Set([...bars].sort((a, b) => order(a) - order(b)));
+  for (const bar of open) {
+    if (!bar.isReadable) continue;
+    const root = roots.get(bar);
+    const below = findPart(runs, bar, 'below', root, cfg);
+    if (!below || (root && !runs.includes(root))) continue;
+    const { size } = below;
+    let merged: Run;
+    let parts: Run[];
+    let isCaption = false;
+    let isData = false;
+    if (root) {
+      if (isBesideOpenBar(bar, below.y, bar.y, size, open, roots, cfg)) continue;
+      if (!isFilled(bar, [below], cfg) || isCellBorder(bar, bars, cfg)) continue;
+      const text = joinPart(below.runs, cfg);
+      if (cfg.wordPattern.test(text) && !cfg.operatorPattern.test(text)) continue; // √ used as a tick
+      const content = /^\([^()]*\)$/.test(text) ? text : `(${text})`;
+      parts = [root, ...below.runs];
+      merged = {
+        ...root,
+        str: root.str.trimEnd() + content,
+        w: bar.x1 - root.x,
+        y: below.y,
+        size: Math.max(size, root.size),
+      };
+    } else {
+      const above = findPart(runs, bar, 'above', undefined, cfg);
+      if (!above || isBesideOpenBar(bar, below.y, above.y, size, open, roots, cfg)) continue;
+      if (!isFilled(bar, [above, below], cfg) || isCellBorder(bar, bars, cfg)) continue;
+      const sizeRatio = above.size / size;
+      if (Math.min(sizeRatio, 1 / sizeRatio) < cfg.superscriptSizeRatio) continue; // a name with a smaller caption
+      const [upper, lower] = [above, below].map((part) => joinPart(part.runs, cfg));
+      // column arithmetic ("+ 46" over a line) or two equations
+      if (/^[+×÷]/.test(upper) || (upper.includes('=') && lower.includes('='))) continue;
+      isCaption = cfg.wordPattern.test(upper) || cfg.wordPattern.test(lower);
+      isData =
+        cfg.dataPattern.test(`${upper} ${lower}`) || (/^\d+$/.test(upper) && /^\d+$/.test(lower));
+      const wrap = (text: string) => (cfg.plainPartPattern.test(text) ? text : `(${text})`);
+      parts = [...above.runs, ...below.runs];
+      merged = {
+        ...below.runs[0],
+        str: `(${wrap(upper)}/${wrap(lower)})`,
+        x: bar.x0,
+        w: bar.x1 - bar.x0,
+        y: bar.y - cfg.fractionAxisRatio * size,
+        size,
+      };
+    }
+    merged.idx = Math.min(...parts.map((r) => r.idx));
+    merged.bold = parts.every((r) => r.bold);
+    merged.rebuilt = true;
+    const boxes = parts.map((r) => r.stack ?? runBox(r, cfg));
+    merged.stack = {
+      top: Math.max(...boxes.map((b) => b.top)),
+      bottom: Math.min(...boxes.map((b) => b.bottom)),
+    };
+    open.delete(bar);
+    runs = [...runs.filter((r) => !parts.includes(r)), merged];
+    built.set(merged, { bar, parts, isCaption, isData, isSure: root !== undefined });
+    if (root || confirmFraction(merged, runs, built, cfg)) {
+      runs = lowerExponents(merged, runs, open, cfg);
+    }
+  }
+  return undoUnclear(runs, built, open, cfg);
+}
+
+/**
+ * Word writes "c = √a" as one run. The top line of the root starts right behind the sign, so it shows where to split.
+ * Input: "c = √a" with a line over the "a"
+ * Output: "c = √", "a"
+ */
+function splitAfterRootSigns(runs: Run[], bars: Bar[], cfg: PdfConfig): Run[] {
+  return runs.flatMap((run) => {
+    const pieces = run.str.split(/(?<=√)(?=\s*\S)/);
+    if (pieces.length === 1) return [run];
+    const [minDrop] = cfg.rootDropRange;
+    const starts = bars
+      .filter(
+        (b) =>
+          b.x0 > run.x &&
+          b.x0 < run.x + run.w &&
+          b.y > run.y + minDrop * run.size &&
+          b.y < run.y + cfg.rootFirstBarMaxRatio * run.size
+      )
+      .map((b) => b.x0)
+      .sort((a, b) => a - b);
+    if (starts.length !== pieces.length - 1) return [run];
+    const edges = [run.x, ...starts, run.x + run.w];
+    return pieces.map((str, i) => ({ ...run, str, x: edges[i], w: edges[i + 1] - edges[i] }));
+  });
+}
+
+/** Pairs the top line of each root with its √ sign. */
+function findRoots(runs: Run[], bars: Bar[], cfg: PdfConfig): Map<Bar, Run> {
+  const roots = new Map<Bar, Run>();
+  const signs = runs.filter((r) => r.str.trimEnd().endsWith('√'));
+  for (const sign of signs) {
+    const height = (bar: Bar) => (bar.y - sign.y) / sign.size;
+    const touching = bars
+      .filter(
+        (b) =>
+          touchesRootSign(b, sign, cfg) &&
+          !signs.some((other) => other.y > sign.y && touchesRootSign(b, other, cfg)) // the root above this one
+      )
+      .sort((a, b) => a.y - b.y);
+    if (!touching.length || height(touching[0]) > cfg.rootFirstBarMaxRatio) continue;
+    let top: Bar | null = touching[0];
+    // the fraction bar of √(a/b) touches the sign too, below a top line of the same length; other bars with text above
+    // or beside them are fractions of the line above. In LaTeX the sign hangs from the top line.
+    for (const bar of touching.slice(1)) {
+      if (bar.x1 < top.x1 - cfg.barOverhang) break;
+      if (runs.some((r) => r !== sign && isBeside(r, bar, sign.size, cfg))) break;
+      const isSameLength = bar.x1 < top.x1 + cfg.barOverhang;
+      const isLatex = height(top) < cfg.rootHangRatio;
+      if (!isSameLength && isLatex) break;
+      if (!isSameLength && findPart(runs, bar, 'above', undefined, cfg)) {
+        // with text above both bars, either can be the top line
+        if (findPart(runs, top, 'above', undefined, cfg)) top = null;
+        break;
+      }
+      top = bar;
+    }
+    if (top) roots.set(top, sign);
+  }
+  return roots;
+}
+
+const touchesRootSign = (bar: Bar, sign: Run, cfg: PdfConfig) =>
+  sign.str.trimEnd().endsWith('√') &&
+  Math.abs(textEnd(sign, cfg) - bar.x0) < cfg.rootMaxGap &&
+  bar.y > sign.y &&
+  bar.y < sign.y + cfg.rootMaxHeightRatio * sign.size;
+
+/** Text next to a bar, on the line the bar belongs to. */
+function isBeside(run: Run, bar: Bar, size: number, cfg: PdfConfig): boolean {
+  const drop = (bar.y - run.y) / size;
+  if (drop < -cfg.fractionSideRiseRatio || drop > cfg.fractionSideDropRatio) return false;
+  const center = (run.x + textEnd(run, cfg)) / 2;
+  if (center > bar.x0 && center < bar.x1) return false;
+  const maxGap = cfg.fractionSideGapRatio * size;
+  return Math.abs(bar.x0 - textEnd(run, cfg)) < maxGap || Math.abs(run.x - bar.x1) < maxGap;
+}
+
+/**
+ * The text right above or below a bar: one line with its super/subscripts. Null when it doesn't fit the bar like the
+ * part of a fraction, or like the content of the given root.
+ */
+function findPart(
+  allRuns: Run[],
+  bar: Bar,
+  side: 'above' | 'below',
+  root: Run | undefined,
+  cfg: PdfConfig
+): Part | null {
+  const distance = (r: Run) => (side === 'above' ? r.y - bar.y : bar.y - r.y);
+  const near = allRuns.filter(
+    (r) =>
+      r !== root &&
+      distance(r) > 0 &&
+      distance(r) < cfg.partSearchRatio * Math.max(r.size, root?.size ?? 0) &&
+      r.x < bar.x1 - cfg.barMinOverlap &&
+      minTextEnd(r, cfg) > bar.x0 + cfg.barMinOverlap
+  );
+  const minSize = root ? root.size * cfg.superscriptSizeRatio : 0;
+  const [nearest] = near
+    .filter((r) => r.rebuilt || r.size >= minSize)
+    .sort((a, b) => distance(a) - distance(b));
+  if (!nearest) return null;
+
+  const isScript = (r: Run, text: Run) =>
+    r.size < text.size * cfg.superscriptSizeRatio &&
+    r.y - text.y < cfg.stackedScriptRatio * text.size &&
+    text.y - r.y < cfg.subscriptMaxDropRatio * text.size &&
+    !cfg.equationPattern.test(r.str) &&
+    !isScriptOfOtherLine(r, text.y, allRuns, cfg);
+  // a superscript or subscript can be closer to the bar than the text it belongs to
+  const main = near.find((r) => isScript(nearest, r) && isTouching(nearest, r, cfg)) ?? nearest;
+  const { y, size } = main;
+  let [minDistance, maxDistance] = cfg.numeratorRiseRange;
+  if (side === 'below') [minDistance, maxDistance] = cfg.denominatorDropRange;
+  if (root) [minDistance, maxDistance] = cfg.rootDropRange;
+  else if (main.rebuilt && /^[^(]*√/.test(main.str)) maxDistance = cfg.rootDropRange[1];
+  if (distance(main) < minDistance * size || distance(main) > maxDistance * size) return null;
+
+  const runs = near
+    .filter((r) => isScript(r, main) || Math.abs(r.y - y) < cfg.baselineToleranceRatio * size)
+    .sort((a, b) => a.x - b.x);
+  if (near.some((r) => !runs.includes(r) && distance(r) < distance(main))) return null;
+  if (!runs.some((r) => /[\p{L}\p{N}]/u.test(r.str))) return null; // a piece of a tall bracket
+  for (const [i, r] of runs.entries()) {
+    if (r.rtl) return null;
+    if (r.x < bar.x0 - cfg.barOverhang) return null;
+    if (minTextEnd(r, cfg) > bar.x1 + cfg.barOverhang) return null;
+    if (i > 0 && r.x - textEnd(runs[i - 1], cfg) > cfg.stackedMaxGapRatio * size) return null;
+  }
+  return { runs, y, size };
+}
+
+/** Where the text of a run ends at least: pdf.js stretches a run that ends with a space up to the next text. */
+function minTextEnd(run: Run, cfg: PdfConfig): number {
+  const stretch = /\s$/.test(run.str) ? cfg.maxStretchedSpaceRatio * run.size : 0;
+  return run.x + run.w - stretch;
+}
+
+/** Where the text of a run ends, estimated from its length when pdf.js stretched it. */
+function textEnd(run: Run, cfg: PdfConfig): number {
+  const width = [...run.str.trimEnd()].length * cfg.fallbackCharWidthRatio * run.size;
+  return Math.min(run.x + run.w, Math.max(run.x + width, minTextEnd(run, cfg)));
+}
+
+/** One run ends where the other starts. */
+function isTouching(a: Run, b: Run, cfg: PdfConfig): boolean {
+  const maxGap = cfg.scriptTouchRatio * Math.max(a.size, b.size);
+  return Math.abs(b.x - textEnd(a, cfg)) < maxGap || Math.abs(a.x - textEnd(b, cfg)) < maxGap;
+}
+
+/** A subscript of the line above can be as close as an exponent: it belongs to the text it touches. */
+const isScriptOfOtherLine = (script: Run, y: number, runs: Run[], cfg: PdfConfig) =>
+  runs.some(
+    (r) =>
+      script.size < r.size * cfg.superscriptSizeRatio &&
+      Math.abs(r.y - y) > cfg.baselineToleranceRatio * r.size &&
+      Math.abs(r.y - script.y) < Math.abs(y - script.y) &&
+      r.y - script.y < cfg.subscriptMaxDropRatio * r.size &&
+      /[\p{L}\p{N}]/u.test(r.str) &&
+      isTouching(script, r, cfg)
+  );
+
+/** The bar of a fraction or root is as long as its widest part, with every part centred on it. */
+function isFilled(bar: Bar, parts: Part[], cfg: PdfConfig): boolean {
+  let widest = 0;
+  for (const { runs, size } of parts) {
+    const x0 = Math.min(...runs.map((r) => r.x));
+    const x1 = Math.max(...runs.map((r) => textEnd(r, cfg)));
+    const offset = Math.abs((x0 + x1) / 2 - (bar.x0 + bar.x1) / 2);
+    if (offset > cfg.fractionCenterRatio * size) return false;
+    widest = Math.max(widest, x1 - x0 + cfg.fractionMaxSlackRatio * size);
+  }
+  return widest >= bar.x1 - bar.x0;
+}
+
+/** Another bar right next to the parts: an inner fraction or root that couldn't be read, or a table border. */
+function isBesideOpenBar(
+  bar: Bar,
+  lowerY: number,
+  upperY: number,
+  size: number,
+  open: Set<Bar>,
+  roots: Map<Bar, Run>,
+  cfg: PdfConfig
+): boolean {
+  const width = bar.x1 - bar.x0;
+  const upperLimit = upperY === bar.y ? bar.y : upperY + cfg.looseBarRiseRatio * size;
+  return [...open].some((b) => {
+    if (b === bar || b.x0 >= bar.x1 || b.x1 <= bar.x0) return false;
+    if (b.y < lowerY - cfg.looseBarDropRatio * size || b.y > upperLimit) return false;
+    if (b.x1 - b.x0 > width + cfg.barMinOverlap) return false; // the outer fraction or root
+    const isOwnRoot = roots.has(b) && b.y > bar.y && b.x1 - b.x0 > width - cfg.barMinOverlap;
+    return !isOwnRoot;
+  });
+}
+
+/** The borders of neighbouring table cells touch; fractions next to each other don't. */
+const isCellBorder = (bar: Bar, bars: Bar[], cfg: PdfConfig) =>
+  bars.some(
+    (b) =>
+      b !== bar &&
+      Math.abs(b.y - bar.y) < cfg.cellBorderMaxGap &&
+      (Math.abs(b.x0 - bar.x1) <= cfg.cellBorderMaxGap ||
+        Math.abs(b.x1 - bar.x0) <= cfg.cellBorderMaxGap)
+  );
+
+/**
+ * A fraction has a formula or a line of text beside it, or is an exponent. Without that it can be an underlined
+ * title, a subtotal or a table border. Moves a confirmed fraction to the baseline of its line.
+ */
+function confirmFraction(
+  fraction: Run,
+  runs: Run[],
+  built: Map<Run, BuiltRun>,
+  cfg: PdfConfig
+): boolean {
+  const own = built.get(fraction)!;
+  const { bar } = own;
+  const { size } = fraction;
+  let side: Run | undefined;
+  for (const r of runs) {
+    if (r === fraction || built.get(r)?.isSure === false || (side && r.size <= side.size)) continue;
+    if (!isBeside(r, bar, size, cfg)) continue;
+    const isInline = size < r.size * cfg.superscriptSizeRatio; // "about ½ of", smaller than its line
+    const words = r.str.trim().split(/\s+/);
+    const word = r.x < bar.x0 ? words[words.length - 1] : words[0];
+    const gap = r.x < bar.x0 ? bar.x0 - textEnd(r, cfg) : r.x - bar.x1;
+    const isFactor =
+      !cfg.labelPattern.test(r.str.trim()) && (!own.isData || gap < cfg.dataSideGapRatio * size);
+    const isMath = own.isCaption
+      ? cfg.relationPattern.test(word)
+      : cfg.operatorPattern.test(word) || isFactor;
+    if (isInline || isMath) side = r;
+  }
+  const base = runs.find((r) => {
+    const rise = (bar.y - r.y) / r.size;
+    const maxRise = /[)\]]$/.test(r.str.trimEnd())
+      ? cfg.bracketExponentMaxRiseRatio
+      : cfg.exponentMaxRiseRatio;
+    return (
+      !r.rebuilt &&
+      !r.str.trimEnd().endsWith('√') &&
+      size < r.size * cfg.superscriptSizeRatio &&
+      rise > cfg.exponentRaiseRatio &&
+      rise < maxRise &&
+      Math.abs(bar.x0 - textEnd(r, cfg)) < cfg.scriptTouchRatio * r.size
+    );
+  });
+  if (base && (!side || side.size < base.size * cfg.superscriptSizeRatio)) {
+    fraction.y = base.y + cfg.exponentRaiseRatio * base.size;
+  } else if (side && side.size >= size) {
+    fraction.y = side.y;
+    fraction.size = side.size;
+  }
+  own.isSure = Boolean(side || base);
+  return own.isSure;
+}
+
+/**
+ * The exponent of (1 + r/n)ⁿ is as high as the fraction, too far up to be read as part of the line: moves it down to
+ * where a normal exponent is.
+ */
+function lowerExponents(fraction: Run, runs: Run[], open: Set<Bar>, cfg: PdfConfig): Run[] {
+  const result = [...runs];
+  const byX = [...runs].sort((a, b) => a.x - b.x);
+  for (const bracket of byX) {
+    const { y, size } = bracket;
+    if (bracket.rebuilt || !/[)\]]$/.test(bracket.str.trimEnd())) continue;
+    if (bracket.x < fraction.x + fraction.w - cfg.barOverhang) continue;
+    if (Math.abs(bracket.y - fraction.y) > cfg.baselineToleranceRatio * size) continue;
+    let end = textEnd(bracket, cfg);
+    let exponentY: number | undefined;
+    for (const r of byX) {
+      const rise = (r.y - y) / size;
+      if (r.size >= size * cfg.superscriptSizeRatio) continue;
+      if (rise < cfg.exponentRaiseRatio || rise > cfg.bracketExponentMaxRiseRatio) continue;
+      if (Math.abs(r.x - end) > cfg.scriptTouchRatio * size) continue;
+      if (isScriptOfOtherLine(r, y, runs, cfg)) continue;
+      const isInOpenFraction = [...open].some(
+        (b) =>
+          b.x0 > bracket.x && b.x0 < textEnd(r, cfg) && b.x1 > r.x && Math.abs(b.y - r.y) < size
+      );
+      if (isInOpenFraction) continue;
+      if (Math.abs(r.y - (exponentY ?? r.y)) > cfg.baselineToleranceRatio * size) continue;
+      const isHanging = runs.some(
+        (b) =>
+          /[)\]|]$/.test(b.str.trimEnd()) &&
+          b.y > r.y &&
+          (b.y - r.y) / b.size < cfg.hangingSubscriptRatio * rise &&
+          isTouching(r, b, cfg)
+      );
+      if (isHanging) continue;
+      exponentY ??= r.y;
+      result[runs.indexOf(r)] = { ...r, y: y + cfg.exponentRaiseRatio * size };
+      end = textEnd(r, cfg);
+    }
+  }
+  return result;
+}
+
+/** Puts back the original runs of unconfirmed fractions, and of equations of which only a part could be read. */
+function undoUnclear(
+  runs: Run[],
+  built: Map<Run, BuiltRun>,
+  open: Set<Bar>,
+  cfg: PdfConfig
+): { runs: Run[]; hasUnread: boolean } {
+  // a fraction can be confirmed by the one next to it: (1/2)(q/r)
+  let unsure = runs.filter((r) => built.get(r)?.isSure === false);
+  let count: number;
+  do {
+    count = unsure.length;
+    unsure = unsure.filter((r) => !confirmFraction(r, runs, built, cfg));
+  } while (unsure.length < count);
+
+  const [minRise, maxRise] = cfg.numeratorRiseRange;
+  const [minDrop, maxDrop] = cfg.denominatorDropRange;
+  const unsureBars = unsure.map((r) => built.get(r)!.bar);
+  const unreadBars = [...open, ...unsureBars].filter((bar) => {
+    if (isCellBorder(bar, [...open], cfg)) return false;
+    const near = runs.filter((r) => r.x + r.w / 2 > bar.x0 && r.x + r.w / 2 < bar.x1);
+    const rise = (r: Run) => (r.y - bar.y) / r.size;
+    return (
+      near.some((r) => rise(r) > minRise && rise(r) < maxRise) &&
+      near.some((r) => -rise(r) > minDrop && -rise(r) < maxDrop)
+    );
+  });
+  const hasUnread = unreadBars.some((bar) =>
+    runs.some((r) => /^=|=$/.test(r.str.trim()) && isBeside(r, bar, r.size, cfg))
+  );
+  const unreadRoots = [...open].filter((b) => runs.some((r) => touchesRootSign(b, r, cfg)));
+  const originals = (r: Run): Run[] => built.get(r)?.parts.flatMap(originals) ?? [r];
+  const clearRuns = runs.flatMap((r) => {
+    const own = built.get(r);
+    if (!own) return [r];
+    const distance = (b: Bar) => Math.abs(b.y - own.bar.y) / r.size;
+    const covers = (b: Bar) => b.x0 <= own.bar.x0 && b.x1 >= own.bar.x1;
+    const isPartOfUnread =
+      unreadBars.some((b) => distance(b) < (covers(b) ? maxDrop : cfg.baselineToleranceRatio)) ||
+      unreadRoots.some((b) => covers(b) && distance(b) < cfg.rootDropRange[1]);
+    return own.isSure && !isPartOfUnread ? [r] : originals(r);
+  });
+  return { runs: clearRuns, hasUnread };
+}
+
+const joinPart = (runs: Run[], cfg: PdfConfig) =>
+  cleanFragmentText(joinRuns(dedupeRuns(runs, cfg), cfg), cfg);
 
 function dominantAngle(runs: Run[], cfg: PdfConfig): number {
   const votes = new Map<number, number>();
@@ -702,7 +1305,8 @@ function convertPages(readPages: ReadPage[], cfg: PdfConfig) {
   normalizeHeadingLevels(pages, cfg);
   const markdown = pages.map((p) => renderPage(p)).join('\n\n') + '\n';
   const textlessPages = pages.filter(isTextless).map((p) => p.pageNumber);
-  return { markdown, textlessPages, marginals };
+  const equationPages = pages.filter((p) => p.hasEquations).map((p) => p.pageNumber);
+  return { markdown, textlessPages, marginals, equationPages };
 }
 
 function estimateBodySize(pages: ReadPage[], cfg: PdfConfig): number {
@@ -813,10 +1417,13 @@ function makeFragment(runs: Run[], lineId: number, cfg: PdfConfig): Fragment {
   }
   const chars = sumChars(runs);
   const ordered = rtlChars > chars / 2 ? [...runs].reverse() : runs;
+  const text = cleanFragmentText(joinRuns(ordered, cfg), cfg);
+  const boxes = [runBox(anchor, cfg)];
+  if (!cfg.wordPattern.test(text)) boxes.push(...runs.flatMap((r) => r.stack ?? []));
   // a run-in heading ("**Masked LM** Assuming ...") ends with regular text: not a bold line
   const lastWordRun = [...ordered].reverse().find((r) => /\p{L}/u.test(r.str));
   return {
-    text: cleanFragmentText(joinRuns(ordered, cfg), cfg),
+    text,
     x0: Math.min(...runs.map((r) => r.x)),
     x1: Math.max(...runs.map((r) => r.x + r.w)),
     y: anchor.y,
@@ -827,6 +1434,9 @@ function makeFragment(runs: Run[], lineId: number, cfg: PdfConfig): Fragment {
     idx: Math.min(...runs.map((r) => r.idx)),
     lineId,
     firstRun: ordered[0],
+    hasFraction: runs.some((r) => r.rebuilt),
+    stackTop: Math.max(...boxes.map((b) => b.top)),
+    stackBottom: Math.min(...boxes.map((b) => b.bottom)),
   };
 }
 
@@ -842,7 +1452,7 @@ function joinRuns(runs: Run[], cfg: PdfConfig): string {
 
   for (const run of runs) {
     const found = scriptKind(run, base, cfg);
-    const str = found ? compactScript(run.str) : run.str;
+    let str = found ? compactScript(run.str) : run.str;
     let space = '';
     if (prev) {
       const gap = run.rtl ? prev.x - (run.x + run.w) : run.x - (prev.x + prev.w);
@@ -855,20 +1465,32 @@ function joinRuns(runs: Run[], cfg: PdfConfig): string {
           cfg.noSpaceBeforePattern.test(str) &&
           gap < cfg.punctuationGapRatio * Math.max(prev.size, run.size)
         );
-      if (needsSpace) space = ' ';
+      const isLink = run.rebuilt && text.endsWith(']') && str.startsWith('('); // [A](1/2)
+      if (needsSpace || isLink) space = ' ';
+      // "2 1/4" is a mixed number, 3(20/4) and 2.5(1/4) are products
+      const [, upper, lower] = /^\((\d+)\/(\d+)\)$/.exec(str) ?? [];
+      if (run.rebuilt && !space && /(?<![\d.,])\d+$/.test(text) && Number(upper) < Number(lower)) {
+        str = ` ${upper}/${lower}`;
+      }
     }
     const isDetached = space !== '' || /^$|\s$/.test(text);
-    const isLabel = isDetached && (found === 'sub' || str.length > cfg.detachedSuperscriptMaxChars);
+    const isLabel =
+      isDetached &&
+      !run.rebuilt &&
+      (found === 'sub' ||
+        run.size < cfg.detachedScriptMinSizeRatio * base.size ||
+        str.length > cfg.detachedSuperscriptMaxChars);
     if (found && !isLabel) {
       if (found !== prevKind || space) {
         beforeScript = text + space;
         script = '';
       }
       script += str;
-      text = beforeScript + scriptMarkdown(script, found, beforeScript);
+      const isDot = /^[·⋅]+$/.test(script); // a bullet or a radical (HO·), "2·3" is an exponent
+      text = beforeScript + (isDot ? script : scriptMarkdown(script, found, beforeScript));
       prevKind = found;
     } else {
-      text += space + run.str;
+      text += space + str;
       prevKind = null;
       base = run;
     }
@@ -884,7 +1506,7 @@ const compactScript = (text: string) => text.trim().replace(/\s*([+\-\u2212×=,]
 function scriptKind(run: Run, base: Run, cfg: PdfConfig): ScriptKind | null {
   const sizeRatio = run.size / base.size;
   if (sizeRatio >= cfg.superscriptSizeRatio || sizeRatio < cfg.scriptMinSizeRatio) return null;
-  if (!cfg.scriptPattern.test(compactScript(run.str))) return null;
+  if (!run.rebuilt && !cfg.scriptPattern.test(compactScript(run.str))) return null;
   const raise = (run.y - base.y) / base.size;
   if (raise > cfg.superscriptRaiseRatio) return 'sup';
   return raise < -cfg.subscriptDropRatio ? 'sub' : null;
@@ -1091,13 +1713,26 @@ const sides = (fragments: Fragment[], gutter: Interval): [Fragment[], Fragment[]
 
 /**
  * Columns need enough lines per side and either prose on both sides or a column-wise content stream.
+ * With fractions, prose means sentences and the columns must stand side by side.
  * A nearly empty column (e.g. the last lines of a paper) is accepted next to a prose column of similar width.
  */
 function isValidColumnSplit(left: Fragment[], right: Fragment[], ctx: BaseContext): boolean {
   const { cfg } = ctx;
   if (!left.length || !right.length) return false;
+  const hasFraction = [...left, ...right].some((f) => f.hasFraction);
+  // columns of text stand side by side; labels with centred equations under them don't
+  const isSideBySide = left.some((l) =>
+    right.some(
+      (r) =>
+        Math.min(l.top, r.top) - Math.max(l.bottom, r.bottom) >
+        cfg.columnMinOverlapRatio * Math.min(l.size, r.size)
+    )
+  );
+  if (hasFraction && !isSideBySide) return false;
   if (left.length >= cfg.minColumnFragments && right.length >= cfg.minColumnFragments) {
-    return (isProse(left, cfg) && isProse(right, cfg)) || isStreamColumnWise(left, right, cfg);
+    // short equations next to labels or reasons fill their column like prose does
+    const isText = (side: Fragment[]) => isProse(side, cfg) && (!hasFraction || isWordy(side, cfg));
+    return (isText(left) && isText(right)) || isStreamColumnWise(left, right, cfg);
   }
   const [big, small] = left.length >= right.length ? [left, right] : [right, left];
   const widthOf = (fs: Fragment[]) => extent(fs).x1 - extent(fs).x0;
@@ -1119,6 +1754,12 @@ function looksTabular(fragments: Fragment[], gutter: Interval): boolean {
     rows.set(f.lineId, (rows.get(f.lineId) ?? 0) | side);
   }
   return [...rows.values()].filter((mask) => mask === 3).length >= 2;
+}
+
+/** At least half of the lines look like sentences, not like labels or equations. */
+function isWordy(fragments: Fragment[], cfg: PdfConfig): boolean {
+  const words = (f: Fragment) => f.text.match(/\p{L}{2,}/gu)?.length ?? 0;
+  return fragments.filter((f) => words(f) >= cfg.wordyMinWords).length * 2 >= fragments.length;
 }
 
 function isProse(fragments: Fragment[], cfg: PdfConfig): boolean {
@@ -1145,15 +1786,15 @@ function isStreamColumnWise(left: Fragment[], right: Fragment[], cfg: PdfConfig)
 
 function findWidestHorizontalGap(fragments: Fragment[]) {
   // y grows upwards: project [bottom, top]
-  const gaps = coverageGaps(fragments.map((f): Interval => [f.bottom, f.top]));
+  const gaps = coverageGaps(fragments.map((f): Interval => [f.stackBottom, f.stackTop]));
   if (gaps.length === 0) return null;
   let widest = gaps[0];
   for (const g of gaps) if (g[1] - g[0] > widest[1] - widest[0]) widest = g;
   const [lo, hi] = widest;
   return {
     gap: hi - lo,
-    above: fragments.filter((f) => f.bottom >= hi - 0.01),
-    below: fragments.filter((f) => f.top <= lo + 0.01),
+    above: fragments.filter((f) => f.stackBottom >= hi - 0.01),
+    below: fragments.filter((f) => f.stackTop <= lo + 0.01),
   };
 }
 
